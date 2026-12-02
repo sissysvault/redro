@@ -1,0 +1,20 @@
+{
+  "id": "pixel6_a13",
+  "marketname": "Pixel 6",
+  "brand": "google",
+  "manufacturer": "Google",
+  "device": "oriole",
+  "model": "Pixel 6",
+  "product": "oriole",
+  "release": "13",
+  "sdk": "33",
+  "build_id": "TQ3A.230805.001",
+  "incremental": "10750268",
+  "type": "user",
+  "tags": "release-keys",
+  "security_patch": "2023-08-05",
+  "first_api_level": "31",
+  "board": "oriole",
+  "platform": "gs101",
+  "chipset": "Tensor G2"
+}

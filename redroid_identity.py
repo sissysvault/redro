@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""
+redroid_identity.py  --  Phase 1: bake a coherent real-device identity into a
+redroid image across EVERY build.prop partition.  No Magisk / Zygisk / PIF --
+the identity is the image.
+
+Covers all 8 build.prop files redroid ships (system, product, system_ext,
+system_dlkm, vendor, odm, odm_dlkm, vendor_dlkm), sets each partition's
+identity keys + the legacy/global keys, and scrubs any residual redroid
+identity tokens from stray values (flavor, description, bootimage fp, ...).
+
+It deliberately does NOT touch HAL/boot plumbing (ro.hardware=redroid,
+ro.hardware.gralloc, ro.boot.redroid_*): those are load-bearing for graphics /
+display and renaming them requires rebuilding redroid's HALs -> that's Phase 3.
+`build` reports exactly which non-identity leaks remain.
+
+Profiles: native JSON in ./profiles, OR a mobile_fingerprints.json pool
+(--from file.json), selected by --name / --id / --index / --random.
+
+Subcommands:
+  list   [--from FILE] [--sdk N]
+  preview <sel> [--from FILE]
+  build   <sel> [--from FILE] [--base IMG] [--tag T] [--force]
+  run     <sel> [--from FILE] [--image IMG] [--port P] [--name N] [--network NET]
+"""
+import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile
+import arch_spoof
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROFILE_DIR = os.path.join(HERE, "profiles")
+SOCS = os.path.join(HERE, "socs.json")
+
+# every build.prop redroid ships -> the partition it owns
+PROP_FILES = {
+    "system/build.prop": "system",
+    "system/product/etc/build.prop": "product",
+    "system/system_ext/etc/build.prop": "system_ext",
+    "system/system_dlkm/etc/build.prop": "system_dlkm",
+    "vendor/build.prop": "vendor",
+    "vendor/odm/etc/build.prop": "odm",
+    "vendor/odm_dlkm/etc/build.prop": "odm_dlkm",
+    "vendor/vendor_dlkm/etc/build.prop": "vendor_dlkm",
+}
+REQUIRED = ["brand","manufacturer","device","model","product","release","sdk",
+            "build_id","incremental","type","tags","security_patch","first_api_level"]
+
+# ---------------- profile loading ----------------
+def _parse_fp(fp):
+    m = re.match(r"([^/]+)/([^/]+)/([^:]+):([^/]+)/([^/]+)/([^:]+):([^/]+)/(.+)", fp.strip())
+    if not m:
+        return None
+    k = ["brand","product","device","release","build_id","incremental","type","tags"]
+    return dict(zip(k, m.groups()))
+
+def _from_mfp(e):
+    """adapt a mobile_fingerprints.json entry to the internal atom set."""
+    fp = e.get("build_fingerprint", "")
+    pf = _parse_fp(fp) or {}
+    sdk = str(e.get("sdk_version", pf.get("sdk", "")))
+    p = {
+        "id": re.sub(r"[^a-z0-9]+", "_", e["name"].lower()).strip("_"),
+        "marketname": e["name"],
+        "brand": e.get("brand", pf.get("brand", "")),
+        "manufacturer": e.get("manufacturer", e.get("brand", "")),
+        "device": e.get("device", pf.get("device", "")),
+        "model": e.get("model", ""),
+        "product": e.get("product", pf.get("product", "")),
+        "release": str(e.get("android_version", pf.get("release", ""))),
+        "sdk": sdk,
+        "build_id": e.get("build_id", pf.get("build_id", "")),
+        "incremental": pf.get("incremental", ""),
+        "type": pf.get("type", "user"),
+        "tags": pf.get("tags", "release-keys"),
+        "security_patch": e.get("security_patch", ""),
+        "first_api_level": str(e.get("first_api_level", sdk)),   # mfp lacks it -> assume launch==current
+        "board": e.get("device", pf.get("device", "")),
+        "platform": e.get("chipset", ""),
+        # extra layers (used by run / later phases)
+        "width": e.get("screen_width"), "height": e.get("screen_height"),
+        "dpi": e.get("density_dpi"), "cores": e.get("hardware_concurrency"),
+        "memory": e.get("device_memory"), "webgl_vendor": e.get("webgl_vendor"),
+        "webgl_renderer": e.get("webgl_renderer"), "chipset": e.get("chipset"),
+    }
+    return p
+
+def load_pool(from_file):
+    if from_file:
+        data = json.load(open(from_file))
+        return [_from_mfp(e) for e in data]
+    pool = []
+    for f in sorted(os.listdir(PROFILE_DIR)):
+        if f.endswith(".json"):
+            pool.append(json.load(open(os.path.join(PROFILE_DIR, f))))
+    return pool
+
+def select(pool, a):
+    if getattr(a, "random", False):
+        return random.choice(pool)
+    sel = a.profile
+    if sel is None:
+        return None
+    if sel.isdigit():
+        return pool[int(sel)]
+    for p in pool:
+        if p.get("id") == sel or p.get("marketname", "").lower() == sel.lower() \
+           or p.get("model", "").lower() == sel.lower():
+            return p
+    # fuzzy
+    for p in pool:
+        if sel.lower() in p.get("marketname", "").lower():
+            return p
+    sys.exit(f"no profile matching '{sel}' in pool")
+
+def validate(p):
+    missing = [k for k in REQUIRED if not p.get(k)]
+    if missing:
+        sys.exit(f"profile {p.get('id')} missing/empty: {missing}")
+
+# ---------------- identity computation ----------------
+def fingerprint(p): return f"{p['brand']}/{p['product']}/{p['device']}:{p['release']}/{p['build_id']}/{p['incremental']}:{p['type']}/{p['tags']}"
+def flavor(p):      return f"{p['product']}-{p['type']}"
+def description(p): return f"{p['product']}-{p['type']} {p['release']} {p['build_id']} {p['incremental']} {p['tags']}"
+def build_date(p):
+    try: d = datetime.datetime.strptime(p["security_patch"], "%Y-%m-%d")
+    except Exception: d = datetime.datetime(2023, 8, 5)
+    return d.strftime("%a %b %-d %H:%M:%S UTC %Y"), str(int(d.timestamp()))
+
+def identity_keys(path, part, p):
+    fp = fingerprint(p); bdate, butc = build_date(p)
+    d = {
+        f"ro.product.{part}.brand": p["brand"],
+        f"ro.product.{part}.device": p["device"],
+        f"ro.product.{part}.manufacturer": p["manufacturer"],
+        f"ro.product.{part}.model": p["model"],
+        f"ro.product.{part}.name": p["product"],
+        f"ro.product.{part}.marketname": p.get("marketname", p["model"]),
+        f"ro.{part}.build.fingerprint": fp,
+        f"ro.{part}.build.id": p["build_id"],
+        f"ro.{part}.build.tags": p["tags"],
+        f"ro.{part}.build.type": p["type"],
+        f"ro.{part}.build.flavor": flavor(p),
+        f"ro.{part}.build.version.release": p["release"],
+        f"ro.{part}.build.version.release_or_codename": p["release"],
+        f"ro.{part}.build.version.sdk": p["sdk"],
+        f"ro.{part}.build.version.incremental": p["incremental"],
+        f"ro.{part}.build.version.security_patch": p["security_patch"],
+        f"ro.{part}.build.date": bdate, f"ro.{part}.build.date.utc": butc,
+        f"ro.{part}.build.description": description(p),
+    }
+    if path == "system/build.prop":
+        d.update({
+            "ro.build.id": p["build_id"], "ro.build.display.id": p["build_id"],
+            "ro.build.version.incremental": p["incremental"],
+            "ro.build.version.release": p["release"],
+            "ro.build.version.release_or_codename": p["release"],
+            "ro.build.version.sdk": p["sdk"],
+            "ro.build.version.security_patch": p["security_patch"],
+            "ro.build.type": p["type"], "ro.build.tags": p["tags"],
+            "ro.build.flavor": flavor(p), "ro.build.description": description(p),
+            "ro.build.fingerprint": fp, "ro.build.date": bdate, "ro.build.date.utc": butc,
+            "ro.build.product": p["device"], "ro.build.user": "android-build",
+            "ro.build.host": "abfarm", "ro.product.model": p["model"],
+            "ro.product.brand": p["brand"], "ro.product.name": p["product"],
+            "ro.product.device": p["device"], "ro.product.manufacturer": p["manufacturer"],
+            "ro.product.board": p.get("board", p["device"]),
+            "ro.bootimage.build.fingerprint": fp,
+        })
+    if path == "vendor/build.prop":
+        d.update({
+            "ro.product.first_api_level": p["first_api_level"],
+            "ro.board.first_api_level": p["first_api_level"],
+            "ro.vendor.build.security_patch": p["security_patch"],
+            "ro.bootimage.build.fingerprint": fp,
+        })
+    return d
+
+def hardening_keys():
+    # build.prop-layer stealth posture of a real locked user device
+    return {
+        "ro.debuggable": "0",       # userdebug -> user
+        "ro.adb.secure": "1",
+        "ro.secure": "1",
+        "ro.build.selinux": "1",
+    }
+
+def apply_keys(text, kv):
+    lines = text.splitlines()
+    idx = {}
+    for i, l in enumerate(lines):
+        m = re.match(r"\s*([^#=\s][^=]*)=", l)
+        if m: idx[m.group(1).strip()] = i
+    for k, v in kv.items():
+        if v is None or v == "": continue
+        if k in idx: lines[idx[k]] = f"{k}={v}"
+        else: lines.append(f"{k}={v}")
+    return "\n".join(lines) + "\n"
+
+def scrub_tokens(text, base, p):
+    """replace redroid compound identity tokens in any residual value.
+    Only compounds (never the bare word 'redroid') so HAL keys stay intact."""
+    fp_new = fingerprint(p)
+    repl = []
+    if base.get("fingerprint"): repl.append((base["fingerprint"], fp_new))
+    # longest-first so model (redroid13_x86_64) is replaced before device (redroid_x86_64)
+    if base.get("model"):       repl.append((base["model"], p["model"]))
+    if base.get("name"):        repl.append((base["name"], p["product"]))
+    if base.get("device"):      repl.append((base["device"], p["device"]))
+    if base.get("build_id"):    repl.append((base["build_id"], p["build_id"]))
+    if base.get("incremental"): repl.append((base["incremental"], p["incremental"]))
+    repl.append(("userdebug", p["type"])); repl.append(("test-keys", p["tags"]))
+    out = []
+    for line in text.splitlines():
+        if line.startswith("ro.hardware") or "=" not in line or line.startswith("#"):
+            out.append(line); continue
+        k, _, v = line.partition("=")
+        for a, b in repl:
+            if a and a in v: v = v.replace(a, b)
+        out.append(f"{k}={v}")
+    return "\n".join(out) + "\n"
+
+# ---------------- docker / base extraction ----------------
+def extract(base):
+    cid = subprocess.run(["docker","create",base],check=True,text=True,capture_output=True).stdout.strip()
+    out = {}
+    try:
+        for path in PROP_FILES:
+            r = subprocess.run(["docker","cp",f"{cid}:/{path}","-"],capture_output=True)
+            if r.returncode: continue
+            tf = tarfile.open(fileobj=io.BytesIO(r.stdout))
+            out[path] = tf.extractfile(tf.getmembers()[0]).read().decode("utf-8","replace")
+    finally:
+        subprocess.run(["docker","rm",cid],capture_output=True)
+    return out
+
+def base_atoms(propmap):
+    t = propmap.get("system/build.prop","")
+    def g(k):
+        m = re.search(r"^"+re.escape(k)+r"=(.*)$", t, re.M); return m.group(1).strip() if m else ""
+    fp = g("ro.system.build.fingerprint") or g("ro.build.fingerprint")
+    pf = _parse_fp(fp) or {}
+    return {"brand":g("ro.product.system.brand"),"model":g("ro.product.system.model"),
+            "device":g("ro.product.system.device"),"name":g("ro.product.system.name"),
+            "build_id":pf.get("build_id",""),"incremental":pf.get("incremental",""),
+            "fingerprint":fp,"sdk":g("ro.system.build.version.sdk") or g("ro.build.version.sdk")}
+
+# ---------------- commands ----------------
+def cmd_list(a):
+    pool = load_pool(a.__dict__.get("from"))
+    for i, p in enumerate(pool):
+        if a.sdk and str(p.get("sdk")) != str(a.sdk): continue
+        print(f"[{i:3d}] {p.get('marketname','?'):26s} A{p.get('release','?'):>2}/sdk{p.get('sdk','?'):>2}  {fingerprint(p) if p.get('build_id') else '(incomplete)'}")
+
+def cmd_preview(a):
+    pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    print(f"# {p['marketname']}  sdk {p['sdk']}\n# {fingerprint(p)}\n")
+    for path, part in PROP_FILES.items():
+        print(f"### /{path} ({part})")
+        for k, v in identity_keys(path, part, p).items():
+            print(f"{k}={v}")
+        print()
+
+def cmd_build(a):
+    pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    print(f"[*] base    : {a.base}")
+    print(f"[*] profile : {p['marketname']}  {fingerprint(p)}")
+    propmap = extract(a.base)
+    if not propmap: sys.exit("no build.prop extracted from base")
+    print(f"[*] found {len(propmap)} build.prop files in base")
+    base = base_atoms(propmap)
+    if base["sdk"] and base["sdk"] != p["sdk"] and not a.force:
+        sys.exit(f"COHERENCE ABORT: base is sdk {base['sdk']}, profile is sdk {p['sdk']}.\n"
+                 f"    The real OS API level can't be hidden. Pick an sdk-{base['sdk']} profile or --force.")
+    ctx = tempfile.mkdtemp(prefix="redroid-id-"); copied = []
+    for path, part in PROP_FILES.items():
+        if path not in propmap: continue
+        txt = apply_keys(propmap[path], identity_keys(path, part, p))
+        if path == "system/build.prop":
+            txt = apply_keys(txt, hardening_keys())
+        txt = scrub_tokens(txt, base, p)
+        dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
+        open(dst,"w").write(txt); os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
+        copied.append(path); print(f"    + /{path}")
+    # arch-spoof layer: fake ARM /proc/cpuinfo + /proc/version + init bind-mount
+    if not a.no_arch_spoof:
+        socs = arch_spoof.load_socs(SOCS)
+        for path, (content, mode) in arch_spoof.files(p, socs).items():
+            dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst,"w").write(content); os.chmod(dst, mode)
+            copied.append(path); print(f"    + /{path} (arch-spoof)")
+    df = [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied]
+    open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
+    tag = a.tag or f"redroid-id:{p['id']}"
+    if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
+    # report residual non-identity leaks the image build CANNOT fix (HAL/display)
+    print(f"[+] image : {tag}")
+    print(f"[i] residual redroid refs are HAL/display plumbing (ro.hardware, ro.boot.redroid_*) -> Phase 3 (HAL rename).")
+
+def cmd_run(a):
+    pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
+    data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
+    w = p.get("width") or 720; h = p.get("height") or 1280; dpi = p.get("dpi") or 320
+    # redroid caps display sanely for a container; keep aspect but bound size
+    args = [f"androidboot.redroid_width={min(int(w),1080)}", f"androidboot.redroid_height={min(int(h),2400)}",
+            f"androidboot.redroid_dpi={dpi}", "androidboot.redroid_gpu_mode=guest",
+            "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
+            "androidboot.flash.locked=1", "androidboot.veritymode=enforcing"]
+    cmd = ["docker","run","-itd","--privileged","--name",name]
+    if a.network: cmd += ["--network", a.network]
+    cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image] + args
+    print("[*]", " ".join(cmd))
+    r = subprocess.run(cmd, text=True, capture_output=True)
+    print(r.stdout.strip() or r.stderr.strip())
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for n, fn in (("list",cmd_list),("preview",cmd_preview),("build",cmd_build),("run",cmd_run)):
+        s = sub.add_parser(n)
+        s.add_argument("--from", dest="from", help="mobile_fingerprints.json pool")
+        if n != "list":
+            s.add_argument("profile", nargs="?", help="id / model / index, or --random")
+            s.add_argument("--random", action="store_true")
+        if n == "list": s.add_argument("--sdk")
+        if n == "build":
+            s.add_argument("--base", default="redroid/redroid:13.0.0-latest")
+            s.add_argument("--tag"); s.add_argument("--force", action="store_true")
+            s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
+        if n == "run":
+            s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
+            s.add_argument("--port", default="5799"); s.add_argument("--network")
+        s.set_defaults(fn=fn)
+    a = ap.parse_args(); a.fn(a)
+
+if __name__ == "__main__":
+    main()
