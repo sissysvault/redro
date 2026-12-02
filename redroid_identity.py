@@ -271,11 +271,15 @@ def cmd_build(a):
         sys.exit(f"COHERENCE ABORT: base is sdk {base['sdk']}, profile is sdk {p['sdk']}.\n"
                  f"    The real OS API level can't be hidden. Pick an sdk-{base['sdk']} profile or --force.")
     ctx = tempfile.mkdtemp(prefix="redroid-id-"); copied = []
+    hw = p.get("board") or p["device"]            # real ro.hardware for this device
+    extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
     for path, part in PROP_FILES.items():
         if path not in propmap: continue
         txt = apply_keys(propmap[path], identity_keys(path, part, p))
         if path == "system/build.prop":
             txt = apply_keys(txt, hardening_keys())
+        if path == "vendor/build.prop" and extra_vendor:
+            txt = apply_keys(txt, extra_vendor)
         txt = scrub_tokens(txt, base, p)
         dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
         open(dst,"w").write(txt); os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
@@ -288,6 +292,27 @@ def cmd_build(a):
             open(dst,"w").write(content); os.chmod(dst, mode)
             copied.append(path); print(f"    + /{path} (arch-spoof)")
     df = [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied]
+    # HAL rename layer: ro.hardware=redroid -> the device's real board name
+    if a.hal_rename:
+        hal_libs = ["vendor/lib64/hw/gralloc.redroid.so", "vendor/lib64/hw/hwcomposer.redroid.so",
+                    "vendor/lib/hw/gralloc.redroid.so", "vendor/lib/hw/hwcomposer.redroid.so"]
+        cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
+        try:
+            for lib in hal_libs:
+                newname = lib.replace("redroid", hw)
+                dst = os.path.join(ctx, newname); os.makedirs(os.path.dirname(dst), exist_ok=True)
+                # binary-safe extract via tar stream
+                r = subprocess.run(["docker","cp",f"{cid}:/{lib}","-"],capture_output=True)
+                if r.returncode: continue
+                tf = tarfile.open(fileobj=io.BytesIO(r.stdout))
+                open(dst,"wb").write(tf.extractfile(tf.getmembers()[0]).read())
+                df.append(f"COPY {newname} /{newname}")
+                print(f"    + /{newname} (hal-rename)")
+        finally:
+            subprocess.run(["docker","rm",cid],capture_output=True)
+        # entrypoint carries ro.boot.hardware -> ro.hardware
+        df.append(f'ENTRYPOINT ["/init","qemu=1","androidboot.hardware={hw}"]')
+        print(f"    + entrypoint androidboot.hardware={hw}")
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
@@ -326,6 +351,7 @@ def main():
             s.add_argument("--base", default="redroid/redroid:13.0.0-latest")
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
             s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
+            s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
