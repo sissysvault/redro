@@ -41,10 +41,11 @@ def gen_cmdline(profile):
     # for the claimed board so a cmdline read looks like a phone, not a VPS/container.
     board = profile.get("board") or profile.get("device") or "panther"
     serial = profile.get("serialno", "")
+    bootloader = profile.get("bootloader") or (board + "-1.0-0000000")
     return (
         "androidboot.hardware=" + board + " "
         "androidboot.boot_devices=14700000.ufs "
-        "androidboot.bootloader=" + board + "-1.3-10604605 "
+        "androidboot.bootloader=" + bootloader + " "
         "androidboot.verifiedbootstate=green "
         "androidboot.vbmeta.device_state=locked "
         "androidboot.vbmeta.avb_version=1.2 "
@@ -58,6 +59,44 @@ def gen_cmdline(profile):
         "printk.devkmsg=on "
         "cma=0 loop.max_part=7 "
         "androidboot.boot_devices=14700000.ufs\n"
+    )
+
+def gen_input_devices(profile):
+    # Real /proc/bus/input/devices: a touchscreen + buttons, NOT "QEMU QEMU USB
+    # Tablet" / "AT Translated Set 2 keyboard" / "ImExPS/2 ... Mouse" (QEMU-host tell).
+    board = profile.get("board") or profile.get("device") or "panther"
+    return (
+        'I: Bus=0018 Vendor=0000 Product=0000 Version=0000\n'
+        'N: Name="' + board + '_touch"\n'
+        'P: Phys=\n'
+        'S: Sysfs=/devices/platform/10d60000.spi/spi_master/spi11/spi11.0/input/input0\n'
+        'U: Uniq=\n'
+        'H: Handlers=event0\n'
+        'B: PROP=2\n'
+        'B: EV=b\n'
+        'B: KEY=400 0 0 0 0 0 0 0 0 0 0\n'
+        'B: ABS=6f1800001000003\n'
+        '\n'
+        'I: Bus=0019 Vendor=0000 Product=0001 Version=0001\n'
+        'N: Name="gpio-keys"\n'
+        'P: Phys=gpio-keys/input0\n'
+        'S: Sysfs=/devices/platform/gpio-keys/input/input1\n'
+        'U: Uniq=\n'
+        'H: Handlers=event1\n'
+        'B: PROP=0\n'
+        'B: EV=3\n'
+        'B: KEY=10000000000000 0\n'
+        '\n'
+        'I: Bus=0000 Vendor=0000 Product=0000 Version=0000\n'
+        'N: Name="' + board + '-snd-card Headset Jack"\n'
+        'P: Phys=ALSA\n'
+        'S: Sysfs=/devices/platform/snd-soc-dummy/sound/card0/input2\n'
+        'U: Uniq=\n'
+        'H: Handlers=event2\n'
+        'B: PROP=0\n'
+        'B: EV=21\n'
+        'B: SW=14\n'
+        '\n'
     )
 
 def gen_version(profile):
@@ -91,6 +130,7 @@ $MB mount --make-rshared / 2>/dev/null
 $MB mount -o bind /system/etc/archspoof/cpuinfo /proc/cpuinfo
 $MB mount -o bind /system/etc/archspoof/version  /proc/version
 $MB mount -o bind /system/etc/archspoof/cmdline  /proc/cmdline
+$MB mount -o bind /system/etc/archspoof/input_devices /proc/bus/input/devices
 # container markers
 $MB rm -f /.dockerenv 2>/dev/null
 """
@@ -101,6 +141,7 @@ def files(profile, socs):
         "system/etc/archspoof/cpuinfo": (gen_cpuinfo(profile, socs), 0o644),
         "system/etc/archspoof/version": (gen_version(profile), 0o644),
         "system/etc/archspoof/cmdline": (gen_cmdline(profile), 0o644),
+        "system/etc/archspoof/input_devices": (gen_input_devices(profile), 0o644),
         "system/bin/archspoof.sh":      (SCRIPT, 0o755),
         "system/etc/init/zz_archspoof.rc": (INIT_RC, 0o644),
     }

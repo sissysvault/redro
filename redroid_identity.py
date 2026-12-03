@@ -178,21 +178,46 @@ def identity_keys(path, part, p):
             # stealth: a real device has a serial + normal bootmode; empty/unknown is a tell
             "ro.serialno": p.get("serialno", ""),
             "ro.bootmode": "normal",
-            "ro.boot.mode": "normal",
+            # telephony reads gsm.version.baseband from build.prop; ro.baseband and
+            # ro.bootloader are init-derived from ro.boot.* at first stage (default
+            # "unknown"), so they're injected via androidboot.* in cmd_run instead.
+            "gsm.version.baseband": p["baseband"],
         })
     return d
 
 import hashlib
+def _h(p, salt):
+    return hashlib.sha1((salt + fingerprint(p)).encode()).hexdigest()
+
 def gen_serial(p):
     """Stable, plausible phone-style serial derived from the fingerprint."""
-    h = hashlib.sha1(fingerprint(p).encode()).hexdigest().upper()
-    # Pixel-ish: 2 digits + 10 alnum, no vowels/ambiguous -> looks like a HW serial
     alnum = "0123456789ACDEFGHJKLMNPRTUVWXY"
-    n = int(h[:12], 16)
-    s = ""
+    n = int(_h(p, "")[:16], 16); s = ""
     for _ in range(12):
         s += alnum[n % len(alnum)]; n //= len(alnum)
     return s
+
+def gen_bootloader(p):
+    """Auto-gen a unique, plausible bootloader version (fingerprint file has none).
+    Named after the SoC/platform codename, as real bootloaders are."""
+    # prefer the device/board codename (e.g. panther, e3q) over the chipset marketing
+    # name that --from stores in platform ("snapdragon 8 gen 3" is not a bootloader name)
+    base = (p.get("board") or p.get("device") or "bootldr").lower().replace(" ", "")
+    n = int(_h(p, "bl")[:8], 16) % 9000000 + 1000000
+    return f"{base}-1.0-{n}"
+
+def gen_baseband(p):
+    """Auto-gen a unique, plausible baseband/radio version in the real per-vendor
+    shape (fingerprint file has none). Date fields from the security patch."""
+    sp = (p.get("security_patch") or "2023-01-01").replace("-", "")[2:]   # YYMMDD
+    h = _h(p, "bb"); num = int(h[:8], 16) % 9000000 + 1000000
+    chip = (str(p.get("chipset", "")) + str(p.get("platform", ""))).lower()
+    if any(k in chip for k in ("snapdragon", "qualcomm", "sm", "msm", "qcom")):
+        return f"MPSS.HI.{int(h[8:9],16)%4+1}.0-00{num%900+100}-STD.PROD-1"     # Qualcomm-style
+    if any(k in chip for k in ("mediatek", "dimensity", "helio", "mt")):
+        return f"MOLY.LR13.W{num%90+10}.MP.V{num%9+1}"                            # MediaTek-style
+    modem = 5000 + int(h[10:12], 16) % 500
+    return f"g{modem}g-{sp}-{sp}-B-{num}"                                         # Exynos/Tensor-style
 
 def abi_keys(part, glob=False):
     # Front arm64 so Build.SUPPORTED_ABIS[0] / CPU_ABI report arm64, but KEEP
@@ -301,6 +326,8 @@ def cmd_list(a):
 def cmd_preview(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
+    if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
+    if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     print(f"# {p['marketname']}  sdk {p['sdk']}\n# {fingerprint(p)}\n")
     for path, part in PROP_FILES.items():
         print(f"### /{path} ({part})")
@@ -339,6 +366,8 @@ def patch_disp_token(path, old=b"redroid_", new=b"display_"):
 def cmd_build(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
+    if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
+    if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     print(f"[*] base    : {a.base}")
     print(f"[*] profile : {p['marketname']}  {fingerprint(p)}")
     propmap = extract(a.base)
@@ -424,6 +453,8 @@ def cmd_build(a):
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
+    if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
+    if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
     w = p.get("width") or 720; h = p.get("height") or 1280; dpi = p.get("dpi") or 320
@@ -435,7 +466,8 @@ def cmd_run(a):
             f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode=guest",
             "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
             "androidboot.flash.locked=1", "androidboot.veritymode=enforcing",
-            f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal"]
+            f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal",
+            f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
     cmd = ["docker","run","-itd","--privileged","--name",name]
     if a.network: cmd += ["--network", a.network]
     cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image] + args
