@@ -137,9 +137,10 @@ $MB rm -f /.dockerenv 2>/dev/null
 # /proc/filesystems: drop 'overlay' (a container/VM tell)
 $MB sed '/overlay/d' /proc/filesystems > /dev/as_filesystems 2>/dev/null && \
     $MB mount -o bind /dev/as_filesystems /proc/filesystems 2>/dev/null
-# fake battery sysfs (for sysfs-reading detectors). NOTE: redroid's health HAL is a
-# no-battery container stub that does not surface /sys/class/power_supply, so the
-# BatteryManager API still reports absent -- that needs a health-HAL replacement.
+# battery sysfs (some apps read /sys/class/power_supply directly). NOTE: redroid's
+# base health HAL is a no-battery container stub that does not surface
+# /sys/class/power_supply, so the BatteryManager API path uses the AOSP health HAL
+# (see --health); this sysfs tree covers direct-reading code paths.
 BD=/dev/pwrsupply
 $MB mkdir -p $BD/battery $BD/ac $BD/usb 2>/dev/null
 for kv in "present 1" "status Charging" "capacity 87" "health Good" "technology Li-ion" \\
