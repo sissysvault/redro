@@ -133,6 +133,21 @@ $MB mount -o bind /system/etc/archspoof/cmdline  /proc/cmdline
 $MB mount -o bind /system/etc/archspoof/input_devices /proc/bus/input/devices
 # container markers
 $MB rm -f /.dockerenv 2>/dev/null
+# /proc/filesystems: drop 'overlay' (a container/VM tell)
+$MB sed '/overlay/d' /proc/filesystems > /dev/as_filesystems 2>/dev/null && \
+    $MB mount -o bind /dev/as_filesystems /proc/filesystems 2>/dev/null
+# fake battery in sysfs: real phone reports present/level/temp; container = absent (tell)
+BD=/dev/pwrsupply
+$MB mkdir -p $BD/battery $BD/ac $BD/usb 2>/dev/null
+for kv in "present 1" "status Charging" "capacity 87" "health Good" "technology Li-ion" \\
+          "voltage_now 4012000" "current_now -356000" "temp 283" "charge_counter 3200000" \\
+          "charge_full 4500000" "charge_full_design 4575000" "cycle_count 42" \\
+          "capacity_level Normal" "type Battery" "scope Device"; do
+    set -- $kv; echo "$2" > $BD/battery/$1 2>/dev/null
+done
+echo 1 > $BD/ac/online 2>/dev/null; echo Mains > $BD/ac/type 2>/dev/null; echo 1 > $BD/ac/present 2>/dev/null
+echo 0 > $BD/usb/online 2>/dev/null; echo USB > $BD/usb/type 2>/dev/null; echo 1 > $BD/usb/present 2>/dev/null
+$MB mount -o bind $BD /sys/class/power_supply 2>/dev/null
 """
 
 def files(profile, socs):
