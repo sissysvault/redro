@@ -394,6 +394,26 @@ SENSOR_ASSETS = {
     "sensors/sensors-default.rc":   ("vendor/etc/init/sensors-default.rc", 0o644),
     "sensors/sensors-default.xml":  ("vendor/etc/vintf/manifest/sensors-default.xml", 0o644),
 }
+# Health HAL: overwrite redroid's no-battery stub (same path) with Cuttlefish's HAL,
+# which reports a real battery (reused via redroid's existing health-default service).
+HEALTH_ASSETS = {
+    "health/android.hardware.health-service.example":
+        ("vendor/bin/hw/android.hardware.health-service.example", 0o755),
+}
+# GNSS HAL: adds a GPS provider (redroid has none -- a tell). Ported from Cuttlefish.
+GNSS_ASSETS = {
+    "gnss/android.hardware.gnss-service.example":
+        ("vendor/bin/hw/android.hardware.gnss-service.example", 0o755),
+    "gnss/gnss-default.rc":   ("vendor/etc/init/gnss-default.rc", 0o644),
+    "gnss/gnss-default.xml":  ("vendor/etc/vintf/manifest/gnss-default.xml", 0o644),
+    # gnss HIDL interface libs the service NEEDs (redroid lacks them)
+    **{f"gnss/lib64/{so}": (f"vendor/lib64/{so}", 0o644) for so in (
+        "android.hardware.gnss@1.0.so", "android.hardware.gnss@1.1.so",
+        "android.hardware.gnss@2.0.so", "android.hardware.gnss@2.1.so",
+        "android.hardware.gnss.measurement_corrections@1.0.so",
+        "android.hardware.gnss.measurement_corrections@1.1.so",
+        "android.hardware.gnss.visibility_control@1.0.so")},
+}
 
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 def patch_gl(path, gpu):
@@ -498,15 +518,19 @@ def cmd_build(a):
                 df.append(f"COPY {f} /{f}"); print(f"    + /{f} (gl-spoof -> {gpu}, {n} str)")
         finally:
             subprocess.run(["docker","rm",cid],capture_output=True)
-    # sensors HAL layer: inject the ported AOSP AIDL sensors service (3 assets)
-    if a.sensors:
-        for asset, (dest, mode) in SENSOR_ASSETS.items():
+    # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets
+    hal_sets = []
+    if a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
+    if a.health:  hal_sets.append(("health", HEALTH_ASSETS))
+    if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
+    for label, assets in hal_sets:
+        for asset, (dest, mode) in assets.items():
             src = os.path.join(ASSETS_DIR, asset)
             if not os.path.exists(src):
-                print(f"    ! missing asset {asset} -- skipping sensors layer"); break
+                print(f"    ! missing asset {asset} -- skipping {label} layer"); break
             dst = os.path.join(ctx, dest); os.makedirs(os.path.dirname(dst), exist_ok=True)
             open(dst, "wb").write(open(src, "rb").read()); os.chmod(dst, mode)
-            df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} (sensors, {mode:o})")
+            df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} ({label}, {mode:o})")
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
@@ -561,6 +585,8 @@ def main():
             s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
             s.add_argument("--gl-spoof", action="store_true", help="rename the SwiftShader Vulkan device -> the real GPU in GL_RENDERER")
             s.add_argument("--sensors", action="store_true", help="inject the ported AIDL sensors HAL (accel/gyro/mag/light/pressure/temp)")
+            s.add_argument("--health", action="store_true", help="swap in the Cuttlefish health HAL -> a real battery via BatteryManager")
+            s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
