@@ -24,10 +24,15 @@ python3 redroid_identity.py preview pixel7_a13
 
 # bake an image (identity across all 8 build.prop partitions + arch-spoof layer)
 python3 redroid_identity.py build pixel7_a13 --tag redroid-id:p7
-python3 redroid_identity.py build --from mobile_fingerprints.json --random
 
-# launch (adds locked-bootloader boot args + profile display)
-python3 redroid_identity.py run pixel7_a13 --image redroid-id:p7 --port 5799
+# FULL STEALTH build (all layers): identity + abi + HAL rename + display rename +
+# GL renderer + ported Cuttlefish HALs (sensors/battery/GPS/NFC/lights)
+python3 redroid_identity.py build pixel7_a13 --tag redroid-id:full \
+    --abi-spoof --hal-rename --disp-rename --gl-spoof \
+    --sensors --health --gnss --nfc --lights
+
+# launch (adds locked-bootloader boot args + profile display; match --disp-rename)
+python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799 --disp-rename
 ```
 
 Selection: profile `id`, model name, or `--random`. From a `--from` pool also by
@@ -50,6 +55,8 @@ list index.
 | **Sensors** (`--sensors`) | 0 → 6 sensors (accel/gyro/mag/light/pressure/temp) | ported Cuttlefish AIDL sensors HAL |
 | **Battery** (`--health`) | `present:false` → real battery (level/temp/Li-ion) via BatteryManager | ported Cuttlefish health HAL |
 | **GPS** (`--gnss`) | no provider → a GPS location provider | ported Cuttlefish GNSS HAL + its libs |
+| **NFC** (`--nfc`) | no NFC → `FEATURE_NFC`/hce/hcef + NFC HAL (Pixel-class) | ported Cuttlefish NFC HAL + permission xml |
+| **Lights** (`--lights`) | no lights HAL → notification LED/backlight HAL | ported Cuttlefish lights HAL |
 
 ### Coherence guard
 `build` refuses a profile whose `sdk` ≠ the base image's sdk — the real OS API
@@ -123,5 +130,6 @@ no bridge are genuinely real, and this tooling makes everything above coherent.
    container spoof (cmdline/input/filesystems/dockerenv/battery-sysfs),
    auto-gen serial/bootloader/baseband, GL renderer (SwiftShader→real GPU),
    and ported Cuttlefish HALs: **sensors** (0→6), **battery** (health HAL),
-   **GPS** (gnss HAL). ⏳ remaining: camera HAL, deep GL ids (LLVM/0xC0DE),
+   **GPS** (gnss HAL), **NFC**, **lights**. ⏳ remaining: camera HAL (needs an
+   AOSP build box -- no portable binary exists), deep GL ids (LLVM/0xC0DE),
    `uname`/native-CPU + `/proc/mounts` (silicon/structural floor on x86)
