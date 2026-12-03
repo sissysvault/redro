@@ -148,6 +148,10 @@ done
 echo 1 > $BD/ac/online 2>/dev/null; echo Mains > $BD/ac/type 2>/dev/null; echo 1 > $BD/ac/present 2>/dev/null
 echo 0 > $BD/usb/online 2>/dev/null; echo USB > $BD/usb/type 2>/dev/null; echo 1 > $BD/usb/present 2>/dev/null
 $MB mount -o bind $BD /sys/class/power_supply 2>/dev/null
+# NOTE: /proc/mounts cannot be bind-faked from inside the image -- it is a per-process
+# symlink to /proc/self/mounts, so the overlay/containerd rootfs line stays visible to
+# apps. Hiding it needs a container-runtime change (non-overlay rootfs) or per-app
+# mount-namespace injection -- tracked as a structural wall, not an image fix.
 """
 
 def files(profile, socs):
