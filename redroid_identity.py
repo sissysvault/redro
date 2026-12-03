@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-redroid_identity.py  --  Phase 1: bake a coherent real-device identity into a
-redroid image across EVERY build.prop partition.  No Magisk / Zygisk / PIF --
-the identity is the image.
+redroid_identity.py  --  build a coherent real-device identity into a redroid
+image across EVERY build.prop partition.  The identity is part of the image.
 
 Covers all 8 build.prop files redroid ships (system, product, system_ext,
 system_dlkm, vendor, odm, odm_dlkm, vendor_dlkm), sets each partition's
@@ -175,7 +174,7 @@ def identity_keys(path, part, p):
             "ro.board.first_api_level": p["first_api_level"],
             "ro.vendor.build.security_patch": p["security_patch"],
             "ro.bootimage.build.fingerprint": fp,
-            # stealth: a real device has a serial + normal bootmode; empty/unknown is a tell
+            # a real device has a serial + normal bootmode; empty/unknown would be inconsistent
             "ro.serialno": p.get("serialno", ""),
             "ro.bootmode": "normal",
             # telephony reads gsm.version.baseband from build.prop; ro.baseband and
@@ -268,7 +267,7 @@ def abi_keys(part, glob=False):
     return d
 
 def hardening_keys():
-    # build.prop-layer stealth posture of a real locked user device
+    # build.prop posture of a real locked user/release device
     return {
         "ro.debuggable": "0",       # userdebug -> user
         "ro.adb.secure": "1",

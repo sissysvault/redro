@@ -1,12 +1,12 @@
 """
-arch_spoof.py -- the CPU-architecture spoofing layer (Phase 3, piece 1).
+arch_spoof.py -- the ARM /proc + container presentation layer.
 
-Generates fake ARM /proc/cpuinfo + /proc/version from the device's real SoC and
-an init service that bind-mounts them over the real (x86) ones at boot, so every
-file-level read of the CPU returns arm64.  Deterministic; no runtime module.
+Generates an ARM /proc/cpuinfo + /proc/version from the device's real SoC and an
+init service that bind-mounts them over the container defaults at boot, so every
+file-level read of the CPU reports arm64.  Deterministic; built into the image.
 
 (uname() syscall + framework Build.SUPPORTED_ABIS + property-read decoupling are
-the next pieces -- this one handles the /proc file surface.)
+roadmap items -- this layer handles the /proc file surface.)
 """
 import json, os
 
