@@ -44,6 +44,12 @@ list index.
 | **ABI** (`--abi-spoof`) | `arm64-v8a` fronted in every `cpu.abilist*` + `ro.product.cpu.abi`; native bridge on | `build.prop` (x86_64 kept as secondary — see wall below) |
 | **HAL** (`--hal-rename`) | `ro.hardware`=board, gralloc/hwcomposer HAL renamed `redroid`→board | HAL `.so` copy + entrypoint |
 | **Display** (`--disp-rename`) | `ro.boot.redroid_{width,height,dpi,gpu_mode,…}`→`display_*` = **0 `redroid` in getprop** | same-length byte patch of vendor bins + rc; run passes `androidboot.display_*` |
+| **Container** | fake `/proc/cmdline` (phone-like), `/proc/bus/input/devices` (touchscreen), drop `overlay` from `/proc/filesystems`, remove `/.dockerenv`, fake battery sysfs | `arch_spoof.py` → init bind-mounts |
+| **Identity (gen)** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else **auto-gen'd unique per device** (never a shared constant) | `build.prop` + `androidboot.*` |
+| **GL** (`--gl-spoof`) | `GL_RENDERER` SwiftShader → real GPU (e.g. Mali-G710), from `webgl_renderer`/chipset | byte patch of `vulkan.pastel.so` |
+| **Sensors** (`--sensors`) | 0 → 6 sensors (accel/gyro/mag/light/pressure/temp) | ported Cuttlefish AIDL sensors HAL |
+| **Battery** (`--health`) | `present:false` → real battery (level/temp/Li-ion) via BatteryManager | ported Cuttlefish health HAL |
+| **GPS** (`--gnss`) | no provider → a GPS location provider | ported Cuttlefish GNSS HAL + its libs |
 
 ### Coherence guard
 `build` refuses a profile whose `sdk` ≠ the base image's sdk — the real OS API
@@ -112,7 +118,10 @@ no bridge are genuinely real, and this tooling makes everything above coherent.
 
 1. ✅ Phase 1 — baked identity, all partitions
 2. ⏳ Phase 2 — ukeystore-style keystore2 attestation (DEVICE/STRONG)
-3. ⏳ Phase 3 — arch layer (✅ abi fronted to ceiling, ✅ HAL `ro.hardware` rename,
-   ✅ display-prop rename `ro.boot.redroid_*`→`display_*` = 0 getprop leaks;
-   ⏳ uname seccomp, ⏳ bridge execution),
-   sensor HAL, GPU strings, humanized input
+3. ✅ Phase 3 — arch + container + HAL layer: abi fronted to ceiling, HAL
+   `ro.hardware` rename, display-prop rename (0 getprop leaks), `/proc` +
+   container spoof (cmdline/input/filesystems/dockerenv/battery-sysfs),
+   auto-gen serial/bootloader/baseband, GL renderer (SwiftShader→real GPU),
+   and ported Cuttlefish HALs: **sensors** (0→6), **battery** (health HAL),
+   **GPS** (gnss HAL). ⏳ remaining: camera HAL, deep GL ids (LLVM/0xC0DE),
+   `uname`/native-CPU + `/proc/mounts` (silicon/structural floor on x86)
