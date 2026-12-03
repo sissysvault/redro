@@ -174,6 +174,34 @@ def identity_keys(path, part, p):
         })
     return d
 
+def abi_keys(part, glob=False):
+    # Front arm64 so Build.SUPPORTED_ABIS[0] / CPU_ABI report arm64, but KEEP
+    # x86_64 in abilist64 so the x86 zygote (app_process64 is a native x86 ELF)
+    # still boots -- the primary execution ISA cannot be made arm on x86 silicon.
+    # The native bridge (libndk_translation, already staged in the base) is enabled
+    # here so the arm64-v8a we advertise actually executes, translated, instead of
+    # dlopen-failing on libnb.so and killing zygote (the earlier crash).
+    abilist   = "arm64-v8a,armeabi-v7a,armeabi,x86_64,x86"
+    abilist32 = "armeabi-v7a,armeabi,x86"
+    abilist64 = "arm64-v8a,x86_64"
+    d = {
+        f"ro.{part}.product.cpu.abilist":   abilist,
+        f"ro.{part}.product.cpu.abilist32": abilist32,
+        f"ro.{part}.product.cpu.abilist64": abilist64,
+    }
+    if glob:
+        d.update({
+            "ro.product.cpu.abi":           "arm64-v8a",
+            "ro.product.cpu.abilist":       abilist,
+            "ro.product.cpu.abilist32":     abilist32,
+            "ro.product.cpu.abilist64":     abilist64,
+            "ro.dalvik.vm.native.bridge":   "libnb.so",   # flip bridge ON (base ships it off)
+            "ro.dalvik.vm.isa.arm64":       "x86_64",
+            "ro.dalvik.vm.isa.arm":         "x86",
+            "ro.enable.native.bridge.exec": "1",
+        })
+    return d
+
 def hardening_keys():
     # build.prop-layer stealth posture of a real locked user device
     return {
@@ -280,6 +308,8 @@ def cmd_build(a):
             txt = apply_keys(txt, hardening_keys())
         if path == "vendor/build.prop" and extra_vendor:
             txt = apply_keys(txt, extra_vendor)
+        if a.abi_spoof:
+            txt = apply_keys(txt, abi_keys(part, glob=(path == "system/build.prop")))
         txt = scrub_tokens(txt, base, p)
         dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
         open(dst,"w").write(txt); os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
@@ -352,6 +382,7 @@ def main():
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
             s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
             s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
+            s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")

@@ -47,18 +47,32 @@ list index.
 level can't be hidden from the framework, so an A14 fingerprint on an A13 base is
 rejected (use `--force` to override).
 
-## Honest limits (the silicon)
+## ABI spoof (`--abi-spoof`) — what it does and the wall
 
-On an **x86 host** the CPU *instruction set* can't be made ARM:
-- `ro.product.cpu.abi` must stay x86-compatible or apps crash (libs run via the
-  libndk translation bridge). Decoupling report-vs-execute is the next layer
-  (bionic property hook / framework patch / `uname()` seccomp-notify).
+Fronts `arm64-v8a` across every `*.cpu.abilist*` prop and sets the singular
+`ro.product.cpu.abi=arm64-v8a`, so `Build.CPU_ABI` and `Build.SUPPORTED_ABIS[0]`
+read **arm64-v8a**. Also flips the native bridge on
+(`ro.dalvik.vm.native.bridge=libnb.so`, isa map arm64→x86_64) — the arm64 runtime
+(`libndk_translation`, `system/lib64/arm64/`) is already staged in the base.
+
+**Verified: this boots.** The trick is to KEEP `x86_64` present in `abilist64`
+(`arm64-v8a,x86_64`). `app_process64` is a native x86 ELF, so the primary zygote
+must have x86_64 to run as; making arm64 the *only* 64-bit abi is what killed
+zygote in the first attempt, not fronting it.
+
+Two residuals remain on x86:
+- **`x86_64`/`x86` are still visible** in the reported lists (they can't leave the
+  *real* props — the linker executes against them). A real Pixel reports
+  `[arm64-v8a, armeabi-v7a, armeabi]` only. Hiding x86 needs the **framework `Build`
+  override** (patch `android.os.Build` to read arm64-only *spoof* props while the
+  real props keep x86_64 for the linker) — the next layer.
+- **Bridge execution**: arm64 is reported but still executes x86 until the
+  native-bridge linker-namespace exposure is fixed (`libnb.so` load at zygote init).
 - A native blob can still detect x86 by instruction behavior / timing — unbeatable
   from userspace.
 
-**True 0-leak CPU requires an ARM host** (Ampere / Graviton / Apple Silicon):
-then arm64, ARM `/proc/cpuinfo`, ARM kernel and no bridge are all *real*, and this
-tooling makes everything above the silicon coherent on top.
+On an **ARM host** all of this is moot: arm64, ARM `/proc/cpuinfo`, ARM kernel and
+no bridge are genuinely real, and this tooling makes everything above coherent.
 
 ## Two hard-won gotchas (baked into the tooling)
 
