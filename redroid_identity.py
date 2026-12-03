@@ -383,6 +383,18 @@ def patch_disp_token(path, old=b"redroid_", new=b"display_"):
     if c: open(path,"wb").write(b.replace(old,new))
     return c
 
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+# Sensors HAL: AOSP reference AIDL sensors service (self-contained fake sensors:
+# accel/gyro/mag/light/pressure/ambient-temp), ported from a Cuttlefish A13 vendor
+# image. redroid ships 0 sensors (a dead tell); all its deps are already in redroid
+# and SELinux is disabled, so it drops in as 3 files. (binary is x86_64, A13 ABI.)
+SENSOR_ASSETS = {
+    "sensors/android.hardware.sensors-service.example":
+        ("vendor/bin/hw/android.hardware.sensors-service.example", 0o755),
+    "sensors/sensors-default.rc":   ("vendor/etc/init/sensors-default.rc", 0o644),
+    "sensors/sensors-default.xml":  ("vendor/etc/vintf/manifest/sensors-default.xml", 0o644),
+}
+
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 def patch_gl(path, gpu):
     """Replace the SwiftShader device/driver names with the real GPU, same-length
@@ -486,6 +498,15 @@ def cmd_build(a):
                 df.append(f"COPY {f} /{f}"); print(f"    + /{f} (gl-spoof -> {gpu}, {n} str)")
         finally:
             subprocess.run(["docker","rm",cid],capture_output=True)
+    # sensors HAL layer: inject the ported AOSP AIDL sensors service (3 assets)
+    if a.sensors:
+        for asset, (dest, mode) in SENSOR_ASSETS.items():
+            src = os.path.join(ASSETS_DIR, asset)
+            if not os.path.exists(src):
+                print(f"    ! missing asset {asset} -- skipping sensors layer"); break
+            dst = os.path.join(ctx, dest); os.makedirs(os.path.dirname(dst), exist_ok=True)
+            open(dst, "wb").write(open(src, "rb").read()); os.chmod(dst, mode)
+            df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} (sensors, {mode:o})")
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
@@ -539,6 +560,7 @@ def main():
             s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
             s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
             s.add_argument("--gl-spoof", action="store_true", help="rename the SwiftShader Vulkan device -> the real GPU in GL_RENDERER")
+            s.add_argument("--sensors", action="store_true", help="inject the ported AIDL sensors HAL (accel/gyro/mag/light/pressure/temp)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
