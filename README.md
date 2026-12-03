@@ -60,12 +60,29 @@ read **arm64-v8a**. Also flips the native bridge on
 must have x86_64 to run as; making arm64 the *only* 64-bit abi is what killed
 zygote in the first attempt, not fronting it.
 
-Two residuals remain on x86:
-- **`x86_64`/`x86` are still visible** in the reported lists (they can't leave the
-  *real* props — the linker executes against them). A real Pixel reports
-  `[arm64-v8a, armeabi-v7a, armeabi]` only. Hiding x86 needs the **framework `Build`
-  override** (patch `android.os.Build` to read arm64-only *spoof* props while the
-  real props keep x86_64 for the linker) — the next layer.
+### Why x86_64 can't leave the list (proven, not assumed)
+
+A real Pixel reports `[arm64-v8a, armeabi-v7a, armeabi]` with no x86. We tried to
+hide x86 two ways and both hit hard walls on the box:
+
+1. **arm64-only in the real props** → `System zygote died`. `app_process64` is a
+   native x86 ELF; the primary zygote must have x86_64 to run as.
+2. **Framework `Build` override** — patched `android.os.Build` (via baksmali/smali)
+   so `SUPPORTED_ABIS`/`CPU_ABI` read arm64-only *spoof* props (`ro.abispoof.*`)
+   while the real props keep x86_64. The patch *works* (ART auto-recompiles the
+   boot image from the patched jar), but arm64-only still died — this time in
+   `PackageManagerService: Required services extension package is missing`.
+   **`Build.SUPPORTED_ABIS` is load-bearing**: the framework uses it to decide which
+   system packages are installable, so dropping x86_64 makes PMS reject the x86
+   `ExtServices` package → fatal. With x86_64 kept in the list it boots — i.e. no
+   gain over the prop layer. The override is a dead end and is not shipped.
+
+**Conclusion:** on x86 the system genuinely *is* x86 and must advertise x86_64 to
+manage its own packages. `--abi-spoof` (arm64 fronted, x86_64 kept as secondary) is
+the ceiling for the baked-in approach. A *pure* arm64 surface needs per-app
+injection (Zygisk — violates the no-tools design) or genuine ARM hardware.
+
+Other residuals:
 - **Bridge execution**: arm64 is reported but still executes x86 until the
   native-bridge linker-namespace exposure is fixed (`libnb.so` load at zygote init).
 - A native blob can still detect x86 by instruction behavior / timing — unbeatable
@@ -92,5 +109,6 @@ no bridge are genuinely real, and this tooling makes everything above coherent.
 
 1. ✅ Phase 1 — baked identity, all partitions
 2. ⏳ Phase 2 — ukeystore-style keystore2 attestation (DEVICE/STRONG)
-3. ⏳ Phase 3 — arch layer (uname seccomp, abi decoupling, HAL `ro.hardware` rename),
+3. ⏳ Phase 3 — arch layer (✅ abi fronted to ceiling, ✅ HAL `ro.hardware` rename;
+   ⏳ uname seccomp, ⏳ display-prop scrub, ⏳ bridge execution),
    sensor HAL, GPU strings, humanized input
