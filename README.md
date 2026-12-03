@@ -41,6 +41,9 @@ list index.
 | **Boot state** | verifiedbootstate=green, bootloader locked, verity enforcing | `androidboot.*` launch args |
 | **Hardening** | `ro.debuggable=0`, release-keys, user build, selinux | `build.prop` |
 | **CPU (files)** | fake ARM `/proc/cpuinfo` (real SoC topology) + arm64 `/proc/version` | `arch_spoof.py` → init bind-mount service |
+| **ABI** (`--abi-spoof`) | `arm64-v8a` fronted in every `cpu.abilist*` + `ro.product.cpu.abi`; native bridge on | `build.prop` (x86_64 kept as secondary — see wall below) |
+| **HAL** (`--hal-rename`) | `ro.hardware`=board, gralloc/hwcomposer HAL renamed `redroid`→board | HAL `.so` copy + entrypoint |
+| **Display** (`--disp-rename`) | `ro.boot.redroid_{width,height,dpi,gpu_mode,…}`→`display_*` = **0 `redroid` in getprop** | same-length byte patch of vendor bins + rc; run passes `androidboot.display_*` |
 
 ### Coherence guard
 `build` refuses a profile whose `sdk` ≠ the base image's sdk — the real OS API
@@ -109,6 +112,7 @@ no bridge are genuinely real, and this tooling makes everything above coherent.
 
 1. ✅ Phase 1 — baked identity, all partitions
 2. ⏳ Phase 2 — ukeystore-style keystore2 attestation (DEVICE/STRONG)
-3. ⏳ Phase 3 — arch layer (✅ abi fronted to ceiling, ✅ HAL `ro.hardware` rename;
-   ⏳ uname seccomp, ⏳ display-prop scrub, ⏳ bridge execution),
+3. ⏳ Phase 3 — arch layer (✅ abi fronted to ceiling, ✅ HAL `ro.hardware` rename,
+   ✅ display-prop rename `ro.boot.redroid_*`→`display_*` = 0 getprop leaks;
+   ⏳ uname seccomp, ⏳ bridge execution),
    sensor HAL, GPU strings, humanized input

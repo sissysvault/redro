@@ -16,5 +16,8 @@
   "first_api_level": "33",
   "board": "panther",
   "platform": "gs201",
-  "chipset": "Tensor G2"
+  "chipset": "Tensor G2",
+  "width": "1080",
+  "height": "2400",
+  "dpi": "420"
 }

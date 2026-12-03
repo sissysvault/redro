@@ -165,6 +165,10 @@ def identity_keys(path, part, p):
             "ro.product.board": p.get("board", p["device"]),
             "ro.bootimage.build.fingerprint": fp,
         })
+        # NOTE: do NOT bake ro.sf.lcd_density here. Setting it first-stage (build.prop,
+        # before surfaceflinger) makes SurfaceFlinger SIGABRT in chooseEglConfig under
+        # guest/angle EGL (bisected). The vendor rc maps ro.boot.display_dpi ->
+        # ro.sf.lcd_density at early-init, which boots cleanly.
     if path == "vendor/build.prop":
         d.update({
             "ro.product.first_api_level": p["first_api_level"],
@@ -287,6 +291,34 @@ def cmd_preview(a):
             print(f"{k}={v}")
         print()
 
+# --- display-prop rename layer ---------------------------------------------
+# redroid sets ro.boot.redroid_{width,height,dpi,gpu_mode,fps} and reads them in
+# vendor binaries (hwcomposer/vncserver/uinputd) + rc/sh. The literal "redroid"
+# in those prop names is a getprop tell. We rename the 8-byte token "redroid_"
+# -> "display_" (same length -> no binary-offset shift, valid prop chars) across
+# every producer and consumer, and the run cmd passes androidboot.display_* so
+# init creates ro.boot.display_* instead. Verified: 0 redroid refs, display up.
+DISP_FILES = [
+    "vendor/bin/vncserver", "vendor/bin/uinputd", "vendor/bin/gpu_config.sh",
+    "vendor/etc/init/redroid.common.rc", "vendor/etc/init/redroid.legacy.rc",
+    "vendor/lib64/hw/hwcomposer.redroid.so", "vendor/lib/hw/hwcomposer.redroid.so",
+]
+
+def cp_bytes(cid, path):
+    """Binary-safe single-file extract from a stopped container -> (bytes, mode).
+    Mode must be preserved: gpu_config.sh/vncserver/uinputd are exec'd at boot and
+    a 0644 copy (no +x) silently fails -> no egl -> SurfaceFlinger SIGABRT."""
+    r = subprocess.run(["docker","cp",f"{cid}:/{path}","-"], capture_output=True)
+    if r.returncode: return None, None
+    tf = tarfile.open(fileobj=io.BytesIO(r.stdout))
+    m = tf.getmembers()[0]
+    return tf.extractfile(m).read(), (m.mode & 0o777)
+
+def patch_disp_token(path, old=b"redroid_", new=b"display_"):
+    b = open(path,"rb").read(); c = b.count(old)
+    if c: open(path,"wb").write(b.replace(old,new))
+    return c
+
 def cmd_build(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     print(f"[*] base    : {a.base}")
@@ -343,21 +375,45 @@ def cmd_build(a):
         # entrypoint carries ro.boot.hardware -> ro.hardware
         df.append(f'ENTRYPOINT ["/init","qemu=1","androidboot.hardware={hw}"]')
         print(f"    + entrypoint androidboot.hardware={hw}")
+    # display-prop rename layer: ro.boot.redroid_* -> ro.boot.display_*
+    if a.disp_rename:
+        cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
+        try:
+            for f in DISP_FILES:
+                data, mode = cp_bytes(cid, f)
+                if data is None: continue
+                dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
+                open(dst,"wb").write(data); os.chmod(dst, mode)  # classic COPY preserves ctx mode -> keep +x
+                n = patch_disp_token(dst)
+                df.append(f"COPY {f} /{f}"); print(f"    + /{f} (disp-rename, {n} hit, mode {mode:o})")
+        finally:
+            subprocess.run(["docker","rm",cid],capture_output=True)
+        # the HAL-renamed hwcomposer copies are already staged in ctx -> patch in place
+        if a.hal_rename:
+            for lib in (f"vendor/lib64/hw/hwcomposer.{hw}.so", f"vendor/lib/hw/hwcomposer.{hw}.so"):
+                p = os.path.join(ctx, lib)
+                if os.path.exists(p): print(f"    ~ /{lib} (disp-rename, {patch_disp_token(p)} hit)")
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
     # report residual non-identity leaks the image build CANNOT fix (HAL/display)
     print(f"[+] image : {tag}")
-    print(f"[i] residual redroid refs are HAL/display plumbing (ro.hardware, ro.boot.redroid_*) -> Phase 3 (HAL rename).")
+    if not (a.hal_rename and a.disp_rename):
+        print(f"[i] residual redroid refs remain -> add --hal-rename (ro.hardware) and --disp-rename (ro.boot.redroid_*) for 0 getprop leaks.")
+    else:
+        print(f"[i] full-spoof build: identity + abi + HAL rename + display rename (run with --disp-rename).")
 
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
     w = p.get("width") or 720; h = p.get("height") or 1280; dpi = p.get("dpi") or 320
-    # redroid caps display sanely for a container; keep aspect but bound size
-    args = [f"androidboot.redroid_width={min(int(w),1080)}", f"androidboot.redroid_height={min(int(h),2400)}",
-            f"androidboot.redroid_dpi={dpi}", "androidboot.redroid_gpu_mode=guest",
+    # redroid caps display sanely for a container; keep aspect but bound size.
+    # --disp-rename images read ro.boot.display_* (no "redroid" tell); plain images
+    # read ro.boot.redroid_*. The arg prefix must match how the image was built.
+    d = "display" if a.disp_rename else "redroid"
+    args = [f"androidboot.{d}_width={min(int(w),1080)}", f"androidboot.{d}_height={min(int(h),2400)}",
+            f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode=guest",
             "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
             "androidboot.flash.locked=1", "androidboot.veritymode=enforcing"]
     cmd = ["docker","run","-itd","--privileged","--name",name]
@@ -383,9 +439,11 @@ def main():
             s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
             s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
             s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
+            s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
+            s.add_argument("--disp-rename", action="store_true", help="pass androidboot.display_* (match a --disp-rename image)")
         s.set_defaults(fn=fn)
     a = ap.parse_args(); a.fn(a)
 
