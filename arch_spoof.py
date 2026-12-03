@@ -35,6 +35,31 @@ def gen_cpuinfo(profile, socs):
             n += 1
     return "\n\n".join(out) + "\n\n"
 
+def gen_cmdline(profile):
+    # A real Pixel's /proc/cmdline is androidboot.* + an Exynos/QC console -- never
+    # the host's "BOOT_IMAGE=/vmlinuz-*-generic root=UUID=...". Craft a believable one
+    # for the claimed board so a cmdline read looks like a phone, not a VPS/container.
+    board = profile.get("board") or profile.get("device") or "panther"
+    serial = profile.get("serialno", "")
+    return (
+        "androidboot.hardware=" + board + " "
+        "androidboot.boot_devices=14700000.ufs "
+        "androidboot.bootloader=" + board + "-1.3-10604605 "
+        "androidboot.verifiedbootstate=green "
+        "androidboot.vbmeta.device_state=locked "
+        "androidboot.vbmeta.avb_version=1.2 "
+        "androidboot.veritymode=enforcing "
+        "androidboot.slot_suffix=_a "
+        "androidboot.force_normal_boot=1 "
+        "androidboot.fstab_suffix=default "
+        "androidboot.serialno=" + serial + " "
+        "console=ttySAC0,115200n8 "
+        "androidboot.console=ttySAC0 "
+        "printk.devkmsg=on "
+        "cma=0 loop.max_part=7 "
+        "androidboot.boot_devices=14700000.ufs\n"
+    )
+
 def gen_version(profile):
     # realistic Pixel/Android arm64 kernel version string for the claimed release
     rel = profile.get("release", "13")
@@ -58,10 +83,16 @@ on post-fs-data
 
 SCRIPT = """\
 #!/system/bin/sh
-# make / rshared so the bind propagates into app mount namespaces, then bind.
-/system/bin/toybox mount --make-rshared / 2>/dev/null
-/system/bin/toybox mount -o bind /system/etc/archspoof/cpuinfo /proc/cpuinfo
-/system/bin/toybox mount -o bind /system/etc/archspoof/version  /proc/version
+# make / rshared so the binds propagate into app mount namespaces, then bind the
+# fake ARM /proc files + a phone-like cmdline over the real (x86/container) ones,
+# and erase the Docker marker file.
+MB=/system/bin/toybox
+$MB mount --make-rshared / 2>/dev/null
+$MB mount -o bind /system/etc/archspoof/cpuinfo /proc/cpuinfo
+$MB mount -o bind /system/etc/archspoof/version  /proc/version
+$MB mount -o bind /system/etc/archspoof/cmdline  /proc/cmdline
+# container markers
+$MB rm -f /.dockerenv 2>/dev/null
 """
 
 def files(profile, socs):
@@ -69,6 +100,7 @@ def files(profile, socs):
     return {
         "system/etc/archspoof/cpuinfo": (gen_cpuinfo(profile, socs), 0o644),
         "system/etc/archspoof/version": (gen_version(profile), 0o644),
+        "system/etc/archspoof/cmdline": (gen_cmdline(profile), 0o644),
         "system/bin/archspoof.sh":      (SCRIPT, 0o755),
         "system/etc/init/zz_archspoof.rc": (INIT_RC, 0o644),
     }

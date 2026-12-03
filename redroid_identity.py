@@ -175,8 +175,24 @@ def identity_keys(path, part, p):
             "ro.board.first_api_level": p["first_api_level"],
             "ro.vendor.build.security_patch": p["security_patch"],
             "ro.bootimage.build.fingerprint": fp,
+            # stealth: a real device has a serial + normal bootmode; empty/unknown is a tell
+            "ro.serialno": p.get("serialno", ""),
+            "ro.bootmode": "normal",
+            "ro.boot.mode": "normal",
         })
     return d
+
+import hashlib
+def gen_serial(p):
+    """Stable, plausible phone-style serial derived from the fingerprint."""
+    h = hashlib.sha1(fingerprint(p).encode()).hexdigest().upper()
+    # Pixel-ish: 2 digits + 10 alnum, no vowels/ambiguous -> looks like a HW serial
+    alnum = "0123456789ACDEFGHJKLMNPRTUVWXY"
+    n = int(h[:12], 16)
+    s = ""
+    for _ in range(12):
+        s += alnum[n % len(alnum)]; n //= len(alnum)
+    return s
 
 def abi_keys(part, glob=False):
     # Front arm64 so Build.SUPPORTED_ABIS[0] / CPU_ABI report arm64, but KEEP
@@ -284,6 +300,7 @@ def cmd_list(a):
 
 def cmd_preview(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    if not p.get("serialno"): p["serialno"] = gen_serial(p)
     print(f"# {p['marketname']}  sdk {p['sdk']}\n# {fingerprint(p)}\n")
     for path, part in PROP_FILES.items():
         print(f"### /{path} ({part})")
@@ -321,6 +338,7 @@ def patch_disp_token(path, old=b"redroid_", new=b"display_"):
 
 def cmd_build(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    if not p.get("serialno"): p["serialno"] = gen_serial(p)
     print(f"[*] base    : {a.base}")
     print(f"[*] profile : {p['marketname']}  {fingerprint(p)}")
     propmap = extract(a.base)
@@ -405,6 +423,7 @@ def cmd_build(a):
 
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    if not p.get("serialno"): p["serialno"] = gen_serial(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
     w = p.get("width") or 720; h = p.get("height") or 1280; dpi = p.get("dpi") or 320
@@ -415,7 +434,8 @@ def cmd_run(a):
     args = [f"androidboot.{d}_width={min(int(w),1080)}", f"androidboot.{d}_height={min(int(h),2400)}",
             f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode=guest",
             "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
-            "androidboot.flash.locked=1", "androidboot.veritymode=enforcing"]
+            "androidboot.flash.locked=1", "androidboot.veritymode=enforcing",
+            f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal"]
     cmd = ["docker","run","-itd","--privileged","--name",name]
     if a.network: cmd += ["--network", a.network]
     cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image] + args
