@@ -1,0 +1,5 @@
+<permissions>
+    <feature name="android.hardware.nfc" />
+    <feature name="android.hardware.nfc.hce" />
+    <feature name="android.hardware.nfc.hcef" />
+</permissions>

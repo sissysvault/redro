@@ -415,6 +415,22 @@ GNSS_ASSETS = {
         "android.hardware.gnss.visibility_control@1.0.so")},
 }
 
+# Bonus device-appropriate HALs (Pixel 7 has NFC + lights; it has NO IR/UWB, so
+# those are deliberately not offered -- adding them would be a new inconsistency).
+NFC_ASSETS = {
+    "nfc/android.hardware.nfc-service.cuttlefish":
+        ("vendor/bin/hw/android.hardware.nfc-service.cuttlefish", 0o755),
+    "nfc/nfc-service-cuttlefish.rc":  ("vendor/etc/init/nfc-service-cuttlefish.rc", 0o644),
+    "nfc/nfc-service-cuttlefish.xml": ("vendor/etc/vintf/manifest/nfc-service-cuttlefish.xml", 0o644),
+    "nfc/android.hardware.nfc.xml":   ("vendor/etc/permissions/android.hardware.nfc.xml", 0o644),
+}
+LIGHTS_ASSETS = {
+    "lights/android.hardware.lights-service.example":
+        ("vendor/bin/hw/android.hardware.lights-service.example", 0o755),
+    "lights/lights-default.rc":  ("vendor/etc/init/lights-default.rc", 0o644),
+    "lights/lights-default.xml": ("vendor/etc/vintf/manifest/lights-default.xml", 0o644),
+}
+
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 def patch_gl(path, gpu):
     """Replace the SwiftShader device/driver names with the real GPU, same-length
@@ -523,6 +539,8 @@ def cmd_build(a):
     if a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
     if a.health:  hal_sets.append(("health", HEALTH_ASSETS))
     if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
+    if a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
+    if a.lights:  hal_sets.append(("lights", LIGHTS_ASSETS))
     for label, assets in hal_sets:
         for asset, (dest, mode) in assets.items():
             src = os.path.join(ASSETS_DIR, asset)
@@ -587,6 +605,8 @@ def main():
             s.add_argument("--sensors", action="store_true", help="inject the ported AIDL sensors HAL (accel/gyro/mag/light/pressure/temp)")
             s.add_argument("--health", action="store_true", help="swap in the Cuttlefish health HAL -> a real battery via BatteryManager")
             s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
+            s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
+            s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
