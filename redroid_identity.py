@@ -197,6 +197,26 @@ def gen_serial(p):
         s += alnum[n % len(alnum)]; n //= len(alnum)
     return s
 
+GPU_BY_CHIP = {
+    "tensor g3": "Immortalis-G715", "tensor g2": "Mali-G710", "tensor": "Mali-G710",
+    "snapdragon 8 gen 3": "Adreno 750", "snapdragon 8 gen 2": "Adreno 740",
+    "snapdragon 8 gen 1": "Adreno 730", "snapdragon 888": "Adreno 660",
+    "snapdragon 870": "Adreno 650", "snapdragon 865": "Adreno 650",
+    "dimensity 9200": "Immortalis-G715", "dimensity 9000": "Mali-G710",
+    "dimensity 8": "Mali-G610", "dimensity": "Mali-G610",
+    "exynos 2200": "Xclipse 920", "exynos 2100": "Mali-G78", "exynos": "Mali-G78",
+}
+def gpu_name(p):
+    """Device GPU for GL_RENDERER: parse the fingerprint's webgl_renderer, else map
+    the chipset, else a safe default. Max 18 bytes (the SwiftShader string it replaces)."""
+    wr = str(p.get("webgl_renderer") or "")
+    m = re.search(r"(Immortalis-\S+|Mali-\S+|Adreno \(TM\) \d+|Adreno \d+|Xclipse \d+|PowerVR \S+)", wr)
+    g = m.group(1).replace("(TM) ", "") if m else None
+    if not g:
+        chip = str(p.get("chipset") or "").lower()
+        g = next((v for k, v in GPU_BY_CHIP.items() if k in chip), "Mali-G710")
+    return g.strip()[:18]
+
 def gen_bootloader(p):
     """Auto-gen a unique, plausible bootloader version (fingerprint file has none).
     Named after the SoC/platform codename, as real bootloaders are."""
@@ -363,6 +383,18 @@ def patch_disp_token(path, old=b"redroid_", new=b"display_"):
     if c: open(path,"wb").write(b.replace(old,new))
     return c
 
+GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
+def patch_gl(path, gpu):
+    """Replace the SwiftShader device/driver names with the real GPU, same-length
+    (null-padded). Kills the 'SwiftShader' tell in GL_RENDERER (ANGLE-over-Vulkan)."""
+    b = open(path, "rb").read(); n = 0
+    for old in (b"SwiftShader Device", b"SwiftShader driver"):
+        new = gpu.encode()[:len(old)].ljust(len(old), b"\x00")
+        if old in b: b = b.replace(old, new); n += 1
+    # also neutralize the bare "SwiftShader" token where it stands alone as a name
+    if n: open(path, "wb").write(b)
+    return n
+
 def cmd_build(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
@@ -438,8 +470,22 @@ def cmd_build(a):
         # the HAL-renamed hwcomposer copies are already staged in ctx -> patch in place
         if a.hal_rename:
             for lib in (f"vendor/lib64/hw/hwcomposer.{hw}.so", f"vendor/lib/hw/hwcomposer.{hw}.so"):
-                p = os.path.join(ctx, lib)
-                if os.path.exists(p): print(f"    ~ /{lib} (disp-rename, {patch_disp_token(p)} hit)")
+                pth = os.path.join(ctx, lib)
+                if os.path.exists(pth): print(f"    ~ /{lib} (disp-rename, {patch_disp_token(pth)} hit)")
+    # GL-spoof layer: rename the SwiftShader Vulkan device -> the real GPU (GL_RENDERER)
+    if a.gl_spoof:
+        gpu = gpu_name(p)
+        cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
+        try:
+            for f in GL_FILES:
+                data, mode = cp_bytes(cid, f)
+                if data is None: continue
+                dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
+                open(dst,"wb").write(data); os.chmod(dst, mode)
+                n = patch_gl(dst, gpu)
+                df.append(f"COPY {f} /{f}"); print(f"    + /{f} (gl-spoof -> {gpu}, {n} str)")
+        finally:
+            subprocess.run(["docker","rm",cid],capture_output=True)
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
@@ -492,6 +538,7 @@ def main():
             s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
             s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
             s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
+            s.add_argument("--gl-spoof", action="store_true", help="rename the SwiftShader Vulkan device -> the real GPU in GL_RENDERER")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
