@@ -1,27 +1,37 @@
-# redro — build-time device profiles for redroid
+# redro — any phone you want, built into one container
 
-`redro` is an educational tool for Android app developers, QA engineers and
-researchers. It configures a [redroid](https://github.com/remote-android/redroid-doc)
-container to present a specific, coherent **real-device profile** — a chosen phone
-model's build properties, display, CPU report, hardware services and sensors — by
-building that profile into the image at build time.
+`redro` is a small, ambitious tool for Android app developers, QA engineers and
+researchers. It turns a [redroid](https://github.com/remote-android/redroid-doc)
+container into a specific, coherent **real device profile** — a chosen phone model's
+build properties, display, CPU report, hardware services and sensors — baked into the
+image at build time, so the container simply *is* that phone from the moment it boots.
+
+The goal is simple and exciting: your entire test lab, any device, on demand — no
+physical handsets required, and every surface an app can read accounted for.
 
 Use it to:
 
 - test how an app behaves across different device models and hardware feature sets,
 - study how Android exposes device identity (build.prop across all partitions,
   `/proc`, VINTF/HAL services, sensors, battery, GPS, NFC),
-- run a container that reports a consistent device profile instead of redroid's
+- run containers that report a consistent, believable profile instead of redroid's
   generic defaults.
 
-Everything is built into the image / init layer, so the container simply *is* that
-profile from first boot — deterministic and coherent across reboots, with no runtime
-pieces to keep in sync.
+Everything is built into the image / init layer, so the profile is deterministic and
+coherent across reboots — no runtime pieces to keep in sync, nothing to drift.
+
+## Built for testing
+
+This project is for QA teams, app developers and researchers who want to exercise
+device-dependent code paths — build properties, ABI reports, sensor and camera input,
+radio/NFC state — on their own apps and images, in a repeatable container. It's a
+small, focused tool with a lot of care put into making simulated device profiles feel
+real, and a long roadmap ahead of it.
 
 ## Usage
 
 ```sh
-# list the device pool (native profiles, or a mobile_fingerprints.json)
+# list the device pool (native profiles, or a 155-device mobile_fingerprints.json pool)
 python3 redroid_identity.py list
 python3 redroid_identity.py list --from mobile_fingerprints.json --sdk 33
 
@@ -41,12 +51,14 @@ python3 redroid_identity.py build pixel7_a13 --tag redroid-id:full \
 python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799 --disp-rename
 ```
 
-Selection: profile `id`, model name, or `--random`. From a `--from` pool also by
-list index.
+Selection: profile `id`, model name, or `--random` for a fresh device every time.
+From a `--from` pool also by list index. Each instance gets its own generated
+phone-style serial, so parallel test containers stay fully independent — spin up a
+whole fleet if you like.
 
-## Layers (what each one emulates)
+## Layers (what each one simulates)
 
-| Layer | Emulates | How |
+| Layer | Simulates | How |
 |---|---|---|
 | **Identity** | brand / model / device / fingerprint / build-id / patch / tags / type across **all 8** partitions (system, product, system_ext, 3×dlkm, vendor, odm) | `build.prop` rewrite + token normalisation |
 | **Boot state** | verifiedbootstate=green, bootloader locked, verity enforcing | `androidboot.*` launch args |
@@ -70,7 +82,7 @@ AOSP image with `lpextract.py` (a small, self-contained `liblp` parser included 
 ### Coherence guard
 `build` refuses a profile whose `sdk` ≠ the base image's sdk — the real OS API level
 is visible to the framework, so an A14 profile on an A13 base is rejected
-(`--force` to override).
+(`--force` to override). This keeps test results from mixing API levels.
 
 ## ABI detail (`--abi-spoof`)
 
@@ -80,36 +92,37 @@ and enables the native bridge (`libndk_translation`, already staged in the base)
 arm64 code runs. `x86_64` stays present in `abilist64` because the package manager
 reads `Build.SUPPORTED_ABIS` to decide which system packages install — so this layer
 reports arm64 first while keeping the system fully bootable. Reporting a *pure*
-arm64 list (no x86_64 at all) is the per-process ABI-decoupling item on the roadmap
-below — doable in software.
+arm64 list (no x86_64 at all) requires the per-process ABI-decoupling item below: the
+package manager keeps x86_64 for installs while app-visible APIs return an arm64-only
+list.
 
-## Roadmap to a 100% real-device profile
+## Roadmap
 
 Already built: identity (all partitions), boot state, CPU report, ABI, HAL rename,
 display, container surfaces, serial/radio, GL renderer, and the sensors / battery /
 GPS / NFC / lights hardware services.
 
-Remaining items to make the profile indistinguishable from the real device — each
-achievable in software, on the same x86 container, no special hardware needed:
+The next stretch is making every remaining surface read as a real phone — each item
+achievable in software on the same x86 container, no special hardware needed:
 
-- [ ] **Camera** — add a working camera through a v4l2-backed external-camera HAL fed
-  by a loopback video source (`v4l2loopback` + a looping clip), or build the camera
-  provider from AOSP.
-- [ ] **Pure arm64 ABI report** — report `[arm64-v8a, armeabi-v7a, armeabi]` with no
-  x86 by adding a per-process ABI-decoupling layer: the package manager keeps x86_64
-  for installs while apps read an arm64-only list (framework `Build` + an app-scoped
-  property view).
+- [ ] **Camera input** — a working camera through a v4l2-backed external-camera HAL
+  fed by a test video source (`v4l2loopback` + a looping clip), or built from AOSP,
+  so camera-dependent app flows run without a physical camera.
+- [ ] **App-visible arm64-only ABI list** — return `[arm64-v8a, armeabi-v7a, armeabi]`
+  to app-facing `Build` APIs with no x86 entry, via a per-process ABI-decoupling layer
+  that leaves the package manager's install ABI unchanged.
 - [ ] **uname() / os.arch** — report arm64 to native code via a seccomp-notify
-  supervisor that rewrites the `uname` syscall result, or a small bionic patch.
+  supervisor that rewrites the `uname` result, or a small bionic patch, for testing
+  native libraries that branch on architecture.
 - [ ] **/proc/mounts** — present a phone-like mount table by running on a
   block-device-backed (non-overlay) rootfs image, or adding a per-process mount
-  namespace.
+  namespace, for apps that read mount state.
 - [ ] **GL identity finish** — patch the remaining Vulkan device-id and vendor fields
   in `vulkan.pastel.so` and report GL ES 3.2.
-- [ ] **Sensor metadata** — real per-chip vendor / model strings and live-varying
-  values (currently a generic reference set).
-- [ ] **Auto device check-in** — bake an init service that completes Google device
-  check-in automatically on first boot.
+- [ ] **Sensor metadata** — per-chip vendor / model strings and live-varying values
+  (currently a generic reference set) for sensor-driven test scenarios.
+- [ ] **Automatic device check-in** — bake an init service that completes Google
+  device check-in on first boot so GMS-dependent test apps initialize normally.
 
 ## Files
 
