@@ -19,5 +19,8 @@
   "chipset": "Tensor G2",
   "width": "1080",
   "height": "2400",
-  "dpi": "420"
+  "dpi": "420",
+  "gpu_vendor_id": "0x13B5",
+  "gpu_device_id": "0xA8620004",
+  "opengles_version": 196610
 }

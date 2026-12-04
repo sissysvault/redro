@@ -5,8 +5,9 @@ Generates an ARM /proc/cpuinfo + /proc/version from the device's real SoC and an
 init service that bind-mounts them over the container defaults at boot, so every
 file-level read of the CPU reports arm64.  Deterministic; built into the image.
 
-(uname() syscall + framework Build.SUPPORTED_ABIS + property-read decoupling are
-roadmap items -- this layer handles the /proc file surface.)
+The framework patch handles app-visible Build ABI arrays and Java os.arch. The
+optional bionic patch handles app-process uname(); this module installs it before
+zygote starts and supplies the /proc file surface.
 """
 import json, os
 
@@ -158,13 +159,33 @@ $MB mount -o bind $BD /sys/class/power_supply 2>/dev/null
 # mount-namespace injection -- tracked as a structural wall, not an image fix.
 """
 
-def files(profile, socs):
-    """return {image_path: (content, mode)} to bake into the image."""
-    return {
-        "system/etc/archspoof/cpuinfo": (gen_cpuinfo(profile, socs), 0o644),
-        "system/etc/archspoof/version": (gen_version(profile), 0o644),
-        "system/etc/archspoof/cmdline": (gen_cmdline(profile), 0o644),
-        "system/etc/archspoof/input_devices": (gen_input_devices(profile), 0o644),
-        "system/bin/archspoof.sh":      (SCRIPT, 0o755),
-        "system/etc/init/zz_archspoof.rc": (INIT_RC, 0o644),
-    }
+def files(profile, socs, proc_spoof=True, uname_spoof=False):
+    """Return the selected architecture files to bake into the image."""
+    assets = {}
+    if proc_spoof:
+        assets.update({
+            "system/etc/archspoof/cpuinfo": (gen_cpuinfo(profile, socs), 0o644),
+            "system/etc/archspoof/version": (gen_version(profile), 0o644),
+            "system/etc/archspoof/cmdline": (gen_cmdline(profile), 0o644),
+            "system/etc/archspoof/input_devices": (gen_input_devices(profile), 0o644),
+        })
+    if proc_spoof or uname_spoof:
+        script = SCRIPT
+        if not proc_spoof:
+            script = """#!/system/bin/sh
+MB=/system/bin/toybox
+$MB mount --make-rshared / 2>/dev/null
+"""
+        if uname_spoof:
+            script += """\
+# Install the app-scoped bionic uname patch before zygote forks app processes.
+[ -f /system/etc/archspoof/libc64.so ] && \\
+    $MB mount -o bind /system/etc/archspoof/libc64.so /apex/com.android.runtime/lib64/bionic/libc.so
+[ -f /system/etc/archspoof/libc32.so ] && \\
+    $MB mount -o bind /system/etc/archspoof/libc32.so /apex/com.android.runtime/lib/bionic/libc.so
+"""
+        assets.update({
+            "system/bin/archspoof.sh": (script, 0o755),
+            "system/etc/init/zz_archspoof.rc": (INIT_RC, 0o644),
+        })
+    return assets

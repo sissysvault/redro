@@ -16,5 +16,8 @@
   "first_api_level": "31",
   "board": "oriole",
   "platform": "gs101",
-  "chipset": "Tensor G2"
+  "chipset": "Tensor G1",
+  "gpu_vendor_id": "0x13B5",
+  "gpu_device_id": "0x92020010",
+  "opengles_version": 196610
 }

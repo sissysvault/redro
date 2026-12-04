@@ -22,8 +22,12 @@ Subcommands:
   build   <sel> [--from FILE] [--base IMG] [--tag T] [--force]
   run     <sel> [--from FILE] [--image IMG] [--port P] [--name N] [--network NET]
 """
-import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile
+import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile, struct
 import arch_spoof
+import abi_framework
+import uname_spoof
+import gms_checkin
+import sensor_metadata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
@@ -79,6 +83,8 @@ def _from_mfp(e):
         "dpi": e.get("density_dpi"), "cores": e.get("hardware_concurrency"),
         "memory": e.get("device_memory"), "webgl_vendor": e.get("webgl_vendor"),
         "webgl_renderer": e.get("webgl_renderer"), "chipset": e.get("chipset"),
+        "gpu_vendor_id": e.get("gpu_vendor_id"), "gpu_device_id": e.get("gpu_device_id"),
+        "opengles_version": e.get("opengles_version"),
     }
     return p
 
@@ -197,7 +203,8 @@ def gen_serial(p):
     return s
 
 GPU_BY_CHIP = {
-    "tensor g3": "Immortalis-G715", "tensor g2": "Mali-G710", "tensor": "Mali-G710",
+    "tensor g3": "Immortalis-G715", "tensor g2": "Mali-G710",
+    "tensor g1": "Mali-G78", "tensor": "Mali-G710",
     "snapdragon 8 gen 3": "Adreno 750", "snapdragon 8 gen 2": "Adreno 740",
     "snapdragon 8 gen 1": "Adreno 730", "snapdragon 888": "Adreno 660",
     "snapdragon 870": "Adreno 650", "snapdragon 865": "Adreno 650",
@@ -205,6 +212,34 @@ GPU_BY_CHIP = {
     "dimensity 8": "Mali-G610", "dimensity": "Mali-G610",
     "exynos 2200": "Xclipse 920", "exynos 2100": "Mali-G78", "exynos": "Mali-G78",
 }
+
+# Vulkan's vendor/device identifiers are profile data when available. These
+# two defaults cover the native Pixel profiles; other GPU families should add
+# their real IDs to the profile rather than inheriting SwiftShader's IDs.
+GPU_VULKAN_IDS = {
+    "mali-g78": (0x13B5, 0x92020010),
+    "mali-g710": (0x13B5, 0xA8620004),
+}
+
+def gpu_vulkan_ids(p, gpu):
+    def parse(value):
+        if value is None or value == "": return None
+        return int(value, 0) if isinstance(value, str) else int(value)
+
+    key = re.sub(r"\s+mc\d+$", "", gpu.lower()).strip()
+    known = GPU_VULKAN_IDS.get(key)
+    vendor = parse(p.get("gpu_vendor_id"))
+    device = parse(p.get("gpu_device_id"))
+    if known:
+        vendor = vendor if vendor is not None else known[0]
+        device = device if device is not None else known[1]
+    if vendor is None:
+        if key.startswith(("mali-", "immortalis-")): vendor = 0x13B5
+        elif key.startswith("adreno "): vendor = 0x5143
+        elif key.startswith("xclipse "): vendor = 0x1002
+        elif key.startswith("powervr "): vendor = 0x1010
+    return (vendor, device) if vendor is not None and device is not None else None
+
 def gpu_name(p):
     """Device GPU for GL_RENDERER: parse the fingerprint's webgl_renderer, else map
     the chipset, else a safe default. Max 18 bytes (the SwiftShader string it replaces)."""
@@ -265,6 +300,19 @@ def abi_keys(part, glob=False):
             "ro.enable.native.bridge.exec": "1",
         })
     return d
+
+def abi_app_keys(p):
+    """Properties consumed only by the per-app Build override."""
+    return {
+        "ro.abispoof.enabled": "1",
+        "ro.abispoof.abilist": p.get("app_abi_list", "arm64-v8a,armeabi-v7a,armeabi"),
+        "ro.abispoof.abilist32": p.get("app_abi_list32", "armeabi-v7a,armeabi"),
+        "ro.abispoof.abilist64": p.get("app_abi_list64", "arm64-v8a"),
+        "ro.dalvik.vm.native.bridge": "libnb.so",
+        "ro.dalvik.vm.isa.arm64": "x86_64",
+        "ro.dalvik.vm.isa.arm": "x86",
+        "ro.enable.native.bridge.exec": "1",
+    }
 
 def hardening_keys():
     # build.prop posture of a real locked user/release device
@@ -431,16 +479,31 @@ LIGHTS_ASSETS = {
 }
 
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
-def patch_gl(path, gpu):
-    """Replace the SwiftShader device/driver names with the real GPU, same-length
-    (null-padded). Kills the 'SwiftShader' tell in GL_RENDERER (ANGLE-over-Vulkan)."""
-    b = open(path, "rb").read(); n = 0
-    for old in (b"SwiftShader Device", b"SwiftShader driver"):
-        new = gpu.encode()[:len(old)].ljust(len(old), b"\x00")
-        if old in b: b = b.replace(old, new); n += 1
-    # also neutralize the bare "SwiftShader" token where it stands alone as a name
-    if n: open(path, "wb").write(b)
-    return n
+def patch_gl(path, gpu, p):
+    """Patch SwiftShader Vulkan names and property IDs without changing ELF layout."""
+    b = open(path, "rb").read(); string_hits = 0
+    for old in (b"SwiftShader Device", b"SwiftShader driver", b"Swiftshader Pastel"):
+        hits = b.count(old)
+        if hits:
+            new = gpu.encode()[:len(old)].ljust(len(old), b"\x00")
+            b = b.replace(old, new); string_hits += hits
+
+    id_hits = 0
+    ids = gpu_vulkan_ids(p, gpu)
+    if ids:
+        # VkPhysicalDeviceProperties starts with vendorID, deviceID and
+        # deviceType. SwiftShader reports (0x1AE0, 0xC0DE, CPU=4); mobile GPUs
+        # are integrated (type=1). Match the whole record to avoid changing
+        # unrelated occurrences of the vendor value in code or metadata.
+        old = struct.pack("<III", 0x1AE0, 0xC0DE, 4)
+        id_hits = b.count(old)
+        if not id_hits:
+            sys.exit(f"GL identity: could not find SwiftShader Vulkan property record in {path}")
+        new = struct.pack("<III", ids[0], ids[1], 1)
+        b = b.replace(old, new)
+
+    open(path, "wb").write(b)
+    return string_hits, id_hits, ids
 
 def cmd_build(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
@@ -464,22 +527,70 @@ def cmd_build(a):
         txt = apply_keys(propmap[path], identity_keys(path, part, p))
         if path == "system/build.prop":
             txt = apply_keys(txt, hardening_keys())
+            if a.gl_spoof:
+                txt = apply_keys(txt, {"ro.opengles.version": str(p.get("opengles_version", 196610))})
         if path == "vendor/build.prop" and extra_vendor:
             txt = apply_keys(txt, extra_vendor)
-        if a.abi_spoof:
+        if a.abi_spoof and not a.abi_decouple:
             txt = apply_keys(txt, abi_keys(part, glob=(path == "system/build.prop")))
+        if a.abi_decouple and path == "system/build.prop":
+            txt = apply_keys(txt, abi_app_keys(p))
+        if a.uname_spoof and path == "system/build.prop":
+            txt = apply_keys(txt, {"ro.unamespoof.enabled": "1"})
         txt = scrub_tokens(txt, base, p)
         dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
         open(dst,"w").write(txt); os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
         copied.append(path); print(f"    + /{path}")
-    # arch-spoof layer: fake ARM /proc/cpuinfo + /proc/version + init bind-mount
-    if not a.no_arch_spoof:
+    # /proc and native uname layers share the early-boot architecture service.
+    if not a.no_arch_spoof or a.uname_spoof:
         socs = arch_spoof.load_socs(SOCS)
-        for path, (content, mode) in arch_spoof.files(p, socs).items():
+        for path, (content, mode) in arch_spoof.files(
+            p, socs, proc_spoof=not a.no_arch_spoof, uname_spoof=a.uname_spoof
+        ).items():
             dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
             open(dst,"w").write(content); os.chmod(dst, mode)
             copied.append(path); print(f"    + /{path} (arch-spoof)")
-    df = [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied]
+
+    framework_copies = []
+    if a.abi_decouple or a.uname_spoof:
+        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+        try:
+            if a.abi_decouple or a.uname_spoof:
+                framework, mode = cp_bytes(cid, "system/framework/framework.jar")
+                if framework is None:
+                    sys.exit("Architecture overrides require system/framework/framework.jar in the base image")
+                dst = os.path.join(ctx, "system/framework/framework.jar")
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as f: f.write(framework)
+                os.chmod(dst, mode)
+                try:
+                    abi_framework.patch_framework_jar(dst, api=int(p["sdk"]))
+                except Exception as e:
+                    sys.exit(f"Architecture framework patch failed: {e}")
+                framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
+                print("    + /system/framework/framework.jar (per-app ABI and os.arch)")
+
+            if a.uname_spoof:
+                for arch, source in (
+                    ("libc64.so", "system/apex/com.android.runtime/lib64/bionic/libc.so"),
+                    ("libc32.so", "system/apex/com.android.runtime/lib/bionic/libc.so"),
+                ):
+                    libc, mode = cp_bytes(cid, source)
+                    if libc is None:
+                        sys.exit(f"uname spoofing requires {source} in the base image")
+                    try:
+                        libc = uname_spoof.patch_libc_bytes(libc)
+                    except Exception as e:
+                        sys.exit(f"uname libc patch failed for {source}: {e}")
+                    dst = os.path.join(ctx, "system/etc/archspoof", arch)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    with open(dst, "wb") as f: f.write(libc)
+                    os.chmod(dst, mode)
+                    copied.append(f"system/etc/archspoof/{arch}")
+                    print(f"    + /system/etc/archspoof/{arch} (app-scoped uname)")
+        finally:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+    df = [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied] + framework_copies
     # HAL rename layer: ro.hardware=redroid -> the device's real board name
     if a.hal_rename:
         hal_libs = ["vendor/lib64/hw/gralloc.redroid.so", "vendor/lib64/hw/hwcomposer.redroid.so",
@@ -529,8 +640,11 @@ def cmd_build(a):
                 if data is None: continue
                 dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
                 open(dst,"wb").write(data); os.chmod(dst, mode)
-                n = patch_gl(dst, gpu)
-                df.append(f"COPY {f} /{f}"); print(f"    + /{f} (gl-spoof -> {gpu}, {n} str)")
+                strings, ids, vk_ids = patch_gl(dst, gpu, p)
+                df.append(f"COPY {f} /{f}")
+                print(f"    + /{f} (gl-spoof -> {gpu}, {strings} strings, {ids} Vulkan ID records)")
+                if not vk_ids:
+                    print(f"    ! no Vulkan IDs known for {gpu}; add gpu_vendor_id and gpu_device_id to the profile")
         finally:
             subprocess.run(["docker","rm",cid],capture_output=True)
     # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets
@@ -546,8 +660,25 @@ def cmd_build(a):
             if not os.path.exists(src):
                 print(f"    ! missing asset {asset} -- skipping {label} layer"); break
             dst = os.path.join(ctx, dest); os.makedirs(os.path.dirname(dst), exist_ok=True)
-            open(dst, "wb").write(open(src, "rb").read()); os.chmod(dst, mode)
+            data = open(src, "rb").read()
+            if label == "sensors" and asset.endswith("sensors-service.example"):
+                try:
+                    data, changed = sensor_metadata.patch_sensor_metadata(data, p)
+                except Exception as e:
+                    sys.exit(f"Sensor metadata patch failed: {e}")
+                if changed:
+                    print(f"    ~ sensor metadata: {', '.join(changed)}")
+                else:
+                    print("    ! generic sensor metadata retained; profile may set sensor_vendor and sensor_names")
+            open(dst, "wb").write(data); os.chmod(dst, mode)
             df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} ({label}, {mode:o})")
+    if a.gms_checkin:
+        for path, (content, mode) in gms_checkin.files().items():
+            dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "w") as f: f.write(content)
+            os.chmod(dst, mode)
+            df.append(f"COPY {path} /{path}")
+            print(f"    + /{path} (first-boot GSF check-in)")
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
@@ -599,13 +730,16 @@ def main():
             s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
             s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
             s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
+            s.add_argument("--abi-decouple", action="store_true", help="show arm64-only Build ABI arrays in apps while preserving the package-manager ABI")
+            s.add_argument("--uname-spoof", action="store_true", help="report aarch64 from app-process uname() and Java os.arch")
             s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
-            s.add_argument("--gl-spoof", action="store_true", help="rename the SwiftShader Vulkan device -> the real GPU in GL_RENDERER")
+            s.add_argument("--gl-spoof", action="store_true", help="patch Vulkan GPU identity and report the profile's GLES version")
             s.add_argument("--sensors", action="store_true", help="inject the ported AIDL sensors HAL (accel/gyro/mag/light/pressure/temp)")
             s.add_argument("--health", action="store_true", help="swap in the Cuttlefish health HAL -> a real battery via BatteryManager")
             s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
+            s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")

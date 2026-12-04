@@ -44,11 +44,15 @@ python3 redroid_identity.py build pixel7_a13 --tag redroid-id:p7
 # build a full device profile (all layers): identity + ABI + HAL rename + display +
 # GL renderer + hardware services (sensors / battery / GPS / NFC / lights)
 python3 redroid_identity.py build pixel7_a13 --tag redroid-id:full \
-    --abi-spoof --hal-rename --disp-rename --gl-spoof \
+    --abi-decouple --uname-spoof --hal-rename --disp-rename --gl-spoof \
     --sensors --health --gnss --nfc --lights
 
 # launch (adds boot args + the profile's display)
 python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799 --disp-rename
+
+# build a GMS image with first-boot check-in retries (base must include GMS)
+python3 redroid_identity.py build pixel7_a13 --base redroid-id:gms \
+    --gms-checkin --tag redroid-id:p7-gms
 ```
 
 Selection: profile `id`, model name, or `--random` for a fresh device every time.
@@ -64,37 +68,48 @@ whole fleet if you like.
 | **Boot state** | verifiedbootstate=green, bootloader locked, verity enforcing | `androidboot.*` launch args |
 | **Build posture** | `ro.debuggable=0`, release-keys, user build, selinux enforcing | `build.prop` |
 | **CPU report** | ARM `/proc/cpuinfo` (real SoC core topology) + arm64 `/proc/version` | init bind-mount service |
-| **ABI** (`--abi-spoof`) | `arm64-v8a` fronted in every `cpu.abilist*` + `ro.product.cpu.abi` (so `Build.CPU_ABI` / `SUPPORTED_ABIS[0]` = arm64-v8a); native bridge enabled so arm64 code runs | `build.prop` |
+| **ABI** (`--abi-spoof`) | Legacy mode: arm64 first in system ABI properties while retaining x86 execution ABIs; native bridge enabled | `build.prop` |
+| **App ABI** (`--abi-decouple`) | App processes report `[arm64-v8a, armeabi-v7a, armeabi]` through `Build`; PackageManager retains the base image's real install ABI | Per-app framework hook + private properties |
+| **Native architecture** (`--uname-spoof`) | App-process `uname()` and Java `os.arch` report `aarch64`; system services retain x86 | Patched bionic `libc.so`, framework hook, early-boot bind mount |
 | **HAL** (`--hal-rename`) | `ro.hardware` = the device board; gralloc / hwcomposer HAL named after the board | HAL `.so` copy + entrypoint |
 | **Display** (`--disp-rename`) | board-neutral `ro.boot.display_*` props; no residual container identifiers in `getprop` | same-length byte patch of vendor binaries + rc |
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
-| **GL** (`--gl-spoof`) | `GL_RENDERER` = the device GPU (e.g. Mali-G710), from `webgl_renderer` / chipset | byte patch of `vulkan.pastel.so` |
+| **GL** (`--gl-spoof`) | device GPU name and Vulkan vendor/device IDs, plus Android's GLES 3.2 feature version | byte patch of `vulkan.pastel.so` + `ro.opengles.version` |
 | **Sensors** (`--sensors`) | 6 sensors: accel / gyro / mag / light / pressure / temp | AOSP AIDL sensors HAL |
 | **Battery** (`--health`) | a real battery via BatteryManager (level / temp / Li-ion) | AOSP health HAL |
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
+| **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
 The ported HALs are standard AOSP reference implementations extracted from a public
 AOSP image with `lpextract.py` (a small, self-contained `liblp` parser included here).
+
+Profiles can provide `gpu_vendor_id`, `gpu_device_id`, and `opengles_version` for the
+GL layer. The native Pixel 6/7 profiles include their Vulkan IDs; unknown GPU IDs are
+left unchanged and reported during the build instead of being guessed.
 
 ### Coherence guard
 `build` refuses a profile whose `sdk` ≠ the base image's sdk — the real OS API level
 is visible to the framework, so an A14 profile on an A13 base is rejected
 (`--force` to override). This keeps test results from mixing API levels.
 
-## ABI detail (`--abi-spoof`)
+## ABI detail
 
-Fronts `arm64-v8a` across every `*.cpu.abilist*` prop and sets `ro.product.cpu.abi=
-arm64-v8a`, so `Build.CPU_ABI` and `Build.SUPPORTED_ABIS[0]` report **arm64-v8a**,
-and enables the native bridge (`libndk_translation`, already staged in the base) so
-arm64 code runs. `x86_64` stays present in `abilist64` because the package manager
-reads `Build.SUPPORTED_ABIS` to decide which system packages install — so this layer
-reports arm64 first while keeping the system fully bootable. Reporting a *pure*
-arm64 list (no x86_64 at all) requires the per-process ABI-decoupling item below: the
-package manager keeps x86_64 for installs while app-visible APIs return an arm64-only
-list.
+`--abi-spoof` is the older property-wide mode. It puts arm64 first while retaining
+x86 execution ABIs in the properties used by the system.
+
+`--abi-decouple` changes `Build.CPU_ABI`, `CPU_ABI2`, and the three
+`SUPPORTED_*_ABIS` arrays only after an application process forks. PackageManager
+and system services keep the base image's real x86 install ABI. This option does
+not change Java `os.arch`; that is controlled independently by `--uname-spoof`.
+
+`--uname-spoof` patches the base image's 32-bit and 64-bit bionic libc wrappers and
+bind-mounts them before zygote starts. Calls through libc `uname()` return the real
+kernel structure with only `machine` changed for app UIDs; Android services retain
+the host architecture. Code issuing the raw uname syscall directly bypasses this
+libc hook.
 
 ## Roadmap
 
@@ -108,26 +123,29 @@ achievable in software on the same x86 container, no special hardware needed:
 - [ ] **Camera input** — a working camera through a v4l2-backed external-camera HAL
   fed by a test video source (`v4l2loopback` + a looping clip), or built from AOSP,
   so camera-dependent app flows run without a physical camera.
-- [ ] **App-visible arm64-only ABI list** — return `[arm64-v8a, armeabi-v7a, armeabi]`
+- [x] **App-visible arm64-only ABI list** — return `[arm64-v8a, armeabi-v7a, armeabi]`
   to app-facing `Build` APIs with no x86 entry, via a per-process ABI-decoupling layer
   that leaves the package manager's install ABI unchanged.
-- [ ] **uname() / os.arch** — report arm64 to native code via a seccomp-notify
-  supervisor that rewrites the `uname` result, or a small bionic patch, for testing
-  native libraries that branch on architecture.
+- [x] **uname() / os.arch** — report arm64 to app native code with an app-scoped
+  bionic patch and set Java `os.arch` for app processes.
 - [ ] **/proc/mounts** — present a phone-like mount table by running on a
   block-device-backed (non-overlay) rootfs image, or adding a per-process mount
   namespace, for apps that read mount state.
-- [ ] **GL identity finish** — patch the remaining Vulkan device-id and vendor fields
+- [x] **GL identity finish** — patch the remaining Vulkan device-id and vendor fields
   in `vulkan.pastel.so` and report GL ES 3.2.
 - [ ] **Sensor metadata** — per-chip vendor / model strings and live-varying values
   (currently a generic reference set) for sensor-driven test scenarios.
-- [ ] **Automatic device check-in** — bake an init service that completes Google
-  device check-in on first boot so GMS-dependent test apps initialize normally.
+- [x] **Automatic device check-in** — retry GSF check-in on first boot until the
+  Android ID appears; the base image must include GMS and reach a validated network.
 
 ## Files
 
 - `redroid_identity.py` — the builder (list / preview / build / run)
 - `arch_spoof.py` — the ARM `/proc` + container presentation layer
+- `abi_framework.py` — per-app ABI and Java architecture hook in `framework.jar`
+- `uname_spoof.py` — app-scoped bionic `uname()` patch for x86/x86_64 libc
+- `gms_checkin.py` — first-boot GSF check-in trigger and retry service
+- `sensor_metadata.py` — in-place profile-aware sensor name/vendor patching
 - `lpextract.py` — minimal `liblp` parser to extract a partition from a `super.img`
 - `socs.json` — SoC → CPU core topology
 - `profiles/` — native device profiles; also loads `mobile_fingerprints.json`

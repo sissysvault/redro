@@ -16,5 +16,8 @@
   "first_api_level": "33",
   "board": "cheetah",
   "platform": "gs201",
-  "chipset": "Tensor G2"
+  "chipset": "Tensor G2",
+  "gpu_vendor_id": "0x13B5",
+  "gpu_device_id": "0xA8620004",
+  "opengles_version": 196610
 }
