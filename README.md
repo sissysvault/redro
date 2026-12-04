@@ -76,7 +76,7 @@ whole fleet if you like.
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
 | **GL** (`--gl-spoof`) | device GPU name and Vulkan vendor/device IDs, plus Android's GLES 3.2 feature version | byte patch of `vulkan.pastel.so` + `ro.opengles.version` |
-| **Sensors** (`--sensors`) | 6 sensors: accel / gyro / mag / light / pressure / temp | AOSP AIDL sensors HAL |
+| **Sensors** (`--sensors`) | Profile-specific Pixel sensor set (5 on Pixel 6, 7 on Pixel 7/7 Pro), chip/vendor names, and live-varying samples | AOSP AIDL sensors HAL with profile-time ELF patching |
 | **Battery** (`--health`) | a real battery via BatteryManager (level / temp / Li-ion) | AOSP health HAL |
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
@@ -145,7 +145,7 @@ achievable in software on the same x86 container, no special hardware needed:
 - `abi_framework.py` — per-app ABI and Java architecture hook in `framework.jar`
 - `uname_spoof.py` — app-scoped bionic `uname()` patch for x86/x86_64 libc
 - `gms_checkin.py` — first-boot GSF check-in trigger and retry service
-- `sensor_metadata.py` — in-place profile-aware sensor name/vendor patching
+- `sensor_metadata.py` — profile-aware sensor metadata, sensor selection, and live sample patching
 - `lpextract.py` — minimal `liblp` parser to extract a partition from a `super.img`
 - `socs.json` — SoC → CPU core topology
 - `profiles/` — native device profiles; also loads `mobile_fingerprints.json`

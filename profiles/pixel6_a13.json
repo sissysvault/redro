@@ -19,5 +19,38 @@
   "chipset": "Tensor G1",
   "gpu_vendor_id": "0x13B5",
   "gpu_device_id": "0x92020010",
-  "opengles_version": 196610
+  "opengles_version": 196610,
+  "sensor_metadata": {
+    "accelerometer": {
+      "name": "BMI160 Accelerometer",
+      "vendor": "Bosch",
+      "values": [0.02, -0.01, 9.8],
+      "variation_bits": [22, 22, 16]
+    },
+    "gyroscope": {
+      "name": "BMI160 Gyroscope",
+      "vendor": "Bosch",
+      "values": [0.001, -0.001, 0.0005],
+      "variation_bits": [23, 23, 23]
+    },
+    "magnetometer": {
+      "name": "AK09915 Magnetometer",
+      "vendor": "AKM",
+      "values": [21.0, 4.0, 40.0],
+      "variation_bits": [16, 16, 16]
+    },
+    "light": {
+      "name": "TMD4903 Ambient Light",
+      "vendor": "AMS",
+      "values": [80.0],
+      "variation_bits": 23
+    },
+    "proximity": {
+      "name": "TMD4903 Proximity",
+      "vendor": "AMS",
+      "values": [2.5],
+      "variation_bits": 23
+    }
+  },
+  "sensors_disabled": ["pressure", "ambient_temperature", "relative_humidity", "hinge_angle"]
 }

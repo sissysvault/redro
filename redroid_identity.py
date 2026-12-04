@@ -669,7 +669,7 @@ def cmd_build(a):
                 if changed:
                     print(f"    ~ sensor metadata: {', '.join(changed)}")
                 else:
-                    print("    ! generic sensor metadata retained; profile may set sensor_vendor and sensor_names")
+                    print("    ! generic sensor metadata retained; profile may set sensor_metadata")
             open(dst, "wb").write(data); os.chmod(dst, mode)
             df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} ({label}, {mode:o})")
     if a.gms_checkin:
@@ -734,7 +734,7 @@ def main():
             s.add_argument("--uname-spoof", action="store_true", help="report aarch64 from app-process uname() and Java os.arch")
             s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
             s.add_argument("--gl-spoof", action="store_true", help="patch Vulkan GPU identity and report the profile's GLES version")
-            s.add_argument("--sensors", action="store_true", help="inject the ported AIDL sensors HAL (accel/gyro/mag/light/pressure/temp)")
+            s.add_argument("--sensors", action="store_true", help="inject profile-specific sensors with chip metadata and varying samples")
             s.add_argument("--health", action="store_true", help="swap in the Cuttlefish health HAL -> a real battery via BatteryManager")
             s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
