@@ -263,14 +263,23 @@ def _patch_disabled_sensors(data, segments, symbols, disabled):
         body = data[offset:offset + size]
         calls = []
         for index in range(max(0, size - 4)):
-            if body[index] != 0xE8:
+            opcode = body[index]
+            if opcode not in (0xE8, 0xE9):
                 continue
             target = start + index + 5 + struct.unpack_from("<i", body, index + 1)[0]
             if target == add_sensor[1]:
-                calls.append(offset + index)
+                if opcode == 0xE9 and index + 5 != size:
+                    raise ValueError(f"unexpected nonterminal sensor registration jump for {key}")
+                calls.append((offset + index, opcode))
         if len(calls) != 1:
             raise ValueError(f"could not uniquely locate {key} sensor registration")
-        data[calls[0]:calls[0] + 5] = b"\x90" * 5
+        call_offset, opcode = calls[0]
+        if opcode == 0xE9:
+            # The last constructor registration is a tail jump; its prologue
+            # has already restored callee-saved registers, so return instead.
+            data[call_offset:call_offset + 5] = b"\xc3\x90\x90\x90\x90"
+        else:
+            data[call_offset:call_offset + 5] = b"\x90" * 5
         changed.append(f"disabled {key}")
     return changed
 
