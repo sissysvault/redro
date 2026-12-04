@@ -133,8 +133,8 @@ achievable in software on the same x86 container, no special hardware needed:
   namespace, for apps that read mount state.
 - [x] **GL identity finish** — patch the remaining Vulkan device-id and vendor fields
   in `vulkan.pastel.so` and report GL ES 3.2.
-- [ ] **Sensor metadata** — per-chip vendor / model strings and live-varying values
-  (currently a generic reference set) for sensor-driven test scenarios.
+- [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
+  selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the
   Android ID appears; the base image must include GMS and reach a validated network.
 
