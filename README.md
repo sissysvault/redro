@@ -151,13 +151,15 @@ Run each phase separately on the Docker host with Python 3:
 ```sh
 python3 -m benchmarks.startup prepare redroid-id:p7-ext4
 python3 -m benchmarks.startup boot pixel7-ext4 --timeout 180
-python3 -m benchmarks.startup launch pixel7-ext4 package.name/package.name.LauncherActivity --runs 5
+python3 -m benchmarks.startup launch pixel7-ext4 package.name/package.name.LauncherActivity --runs 5 --wake-display
 ```
 
 Use an image without a prepared ext4 volume for first-run measurements. Reuse the
 same image for cached preparation measurements. Boot timing starts a stopped
-container and measures through `sys.boot_completed=1`. Launch timing requires a
-booted guest with the display awake and unlocked. It force-stops the selected app
+container and measures through `sys.boot_completed=1`. It also reports any boot
+milestones available in Android's event log, even on a timeout. Launch timing requires a
+booted guest with the display awake and unlocked. `--wake-display` wakes the
+display and dismisses the keyguard before each timed run. The runner force-stops the selected app
 before each run and records Android's `TotalTime` only when Android reports a
 successful cold launch. Keep the image, profile, app build, and host load
 comparable when repeating measurements.

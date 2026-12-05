@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import subprocess
 import time
 
@@ -25,6 +26,25 @@ def elapsed_ms(start):
     return round((time.monotonic() - start) * 1000)
 
 
+def boot_milestones(container):
+    """Report offsets from Android init using Android's own monotonic clock."""
+    try:
+        init_ns = android(container, "getprop", "ro.boottime.init", timeout=3)
+        events = android(container, "logcat", "-b", "events", "-d", timeout=5)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return {}
+    if not init_ns.isdecimal():
+        return {}
+    init_ms = int(init_ns) // 1_000_000
+    milestones = {}
+    for name, uptime_ms in re.findall(r"\b(boot_progress_\w+):\s+(\d+)\s*$",
+                                     events, re.MULTILINE):
+        offset = int(uptime_ms) - init_ms
+        if offset >= 0:
+            milestones.setdefault(name, offset)
+    return milestones
+
+
 def measure_boot(container, timeout):
     if docker("inspect", "--format", "{{.State.Status}}", container, timeout=10) not in {
         "created", "exited"
@@ -32,7 +52,7 @@ def measure_boot(container, timeout):
         raise RuntimeError("Boot benchmarking requires a created or stopped container.")
     start = time.monotonic()
     docker("start", container, timeout=timeout)
-    started_ms = elapsed_ms(start)
+    report = {"docker_start_ms": elapsed_ms(start), "android_boot_completed_ms": None}
     while (remaining := timeout - (time.monotonic() - start)) > 0:
         try:
             booted = android(container, "getprop", "sys.boot_completed",
@@ -40,14 +60,13 @@ def measure_boot(container, timeout):
         except (RuntimeError, subprocess.TimeoutExpired):
             booted = ""
         if booted == "1":
-            return {
-                "docker_start_ms": started_ms,
-                "android_boot_completed_ms": elapsed_ms(start),
-            }
+            report["android_boot_completed_ms"] = elapsed_ms(start)
+            break
         remaining = timeout - (time.monotonic() - start)
         if remaining > 0:
             time.sleep(min(remaining, 0.5))
-    raise RuntimeError(f"Android did not report boot completion within {timeout}s.")
+    report["android_init_milestones_ms"] = boot_milestones(container)
+    return report
 
 
 def measure_launch(container, component, timeout):
@@ -70,6 +89,23 @@ def measure_launch(container, component, timeout):
     }
 
 
+def wait_for_display(container, timeout):
+    """Wake the guest and wait for its display before starting the launch timer."""
+    android(container, "input", "keyevent", "KEYCODE_WAKEUP")
+    android(container, "wm", "dismiss-keyguard")
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            policy = android(container, "dumpsys", "window", "policy",
+                             timeout=min(remaining, 5))
+        except subprocess.TimeoutExpired:
+            continue
+        if re.search(r"\bmScreenOnFully=true\b", policy):
+            return
+        time.sleep(0.25)
+    raise RuntimeError("The guest display did not turn fully on before the launch.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="phase", required=True)
@@ -83,6 +119,8 @@ def main():
     launch.add_argument("component", help="Android launcher component (package/activity)")
     launch.add_argument("--runs", type=int, default=3)
     launch.add_argument("--timeout", type=int, default=60)
+    launch.add_argument("--wake-display", action="store_true",
+                        help="wake the display and dismiss the keyguard before each timed launch")
     args = parser.parse_args()
     if getattr(args, "timeout", 1) < 1 or getattr(args, "runs", 1) < 1:
         parser.error("--timeout and --runs must be positive")
@@ -94,13 +132,17 @@ def main():
         elif args.phase == "boot":
             report = measure_boot(args.container, args.timeout)
         else:
-            report = {"component": args.component, "launches": [
-                measure_launch(args.container, args.component, args.timeout)
-                for _ in range(args.runs)
-            ]}
+            launches = []
+            for _ in range(args.runs):
+                if args.wake_display:
+                    wait_for_display(args.container, args.timeout)
+                launches.append(measure_launch(args.container, args.component, args.timeout))
+            report = {"component": args.component, "launches": launches}
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(report, indent=2))
+    if args.phase == "boot" and report["android_boot_completed_ms"] is None:
+        parser.exit(1, f"Android did not report boot completion within {args.timeout}s.\n")
 
 
 if __name__ == "__main__":
