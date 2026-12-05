@@ -92,7 +92,7 @@ image with `--base`. The same option lets you select your own base for any SDK.
 | **HAL** (`--hal-rename`) | `ro.hardware` = the device board; gralloc / hwcomposer HAL named after the board | HAL `.so` copy + entrypoint |
 | **Display** (`--disp-rename`) | board-neutral `ro.boot.display_*` props; no residual container identifiers in `getprop` | same-length byte patch of vendor binaries + rc |
 | **Display geometry** | The profile's width, height, and density | Supplied to the compositor at launch |
-| **Display refresh profile** | The default internal display's Java APIs report the profile's configured refresh rate | `refresh_hz` is applied at build time to `framework.jar`; `render_fps` sets the actual composer rate at launch |
+| **Display refresh profile** | The default internal display's Java APIs report the profile's active rate and supported modes | `refresh_hz` and optional `supported_refresh_hz` are applied to `framework.jar`; `render_fps` configures the actual composer rate |
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
 | **GL** (`--gl-spoof`) | device GPU name and Vulkan vendor/device IDs, plus Android's GLES 3.2 feature version | byte patch of `vulkan.pastel.so` + `ro.opengles.version` |
@@ -146,6 +146,9 @@ same x86 container and avoiding special hardware:
   profile's display geometry and renderer FPS at launch, and forward its refresh
   rate and camera IDs to the framework patcher. The CLI regression test covers
   every catalog profile with Docker mocked.
+- [x] **Profile refresh mode lists** — accept a per-profile list for the default
+  display's Java APIs. The generated methods assemble at all six catalog SDK
+  levels and passed an Android 13 runtime test with simulated display modes.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
@@ -174,6 +177,13 @@ framework DEX files. Use a base with the same Android SDK as the selected
 profile. Display reporting covers `Display.getRefreshRate()`, the active mode,
 and supported mode queries from application UIDs. The compositor, native frame
 callbacks, and system services use the actual renderer rate.
+
+`supported_refresh_hz` is an optional list of rates in Hz and must include
+`refresh_hz`. A profile can set `"refresh_hz": 90`, `"supported_refresh_hz":
+[60, 90]` and `"render_fps": 15` to report 60 and 90 Hz modes at the active
+display's resolution, with 90 Hz active. A profile with only `refresh_hz` reports
+one rate. Additional advertised modes are available in Java queries. Mode
+switching and frame cadence are controlled by the compositor.
 
 The catalog spans SDK 27, 30, 32, 33, 34, and 35. The Camera2 enumeration and
 display method signatures used by these patches were checked against AOSP

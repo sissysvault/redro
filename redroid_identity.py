@@ -101,7 +101,7 @@ def _from_mfp(e):
         "gpu_vendor_id": e.get("gpu_vendor_id"), "gpu_device_id": e.get("gpu_device_id"),
         "opengles_version": e.get("opengles_version"),
     }
-    for key in ("sensor_metadata", "sensors_disabled", "refresh_hz", "render_fps",
+    for key in ("sensor_metadata", "sensors_disabled", "refresh_hz", "supported_refresh_hz", "render_fps",
                 "battery_mah", "camera_ids"):
         if key in e:
             p[key] = e[key]
@@ -145,6 +145,14 @@ def validate(p):
         rate = p.get(field)
         if rate is not None and (type(rate) is not int or not 1 <= rate <= 240):
             sys.exit(f"profile {field} must be an integer between 1 and 240")
+    rates = p.get("supported_refresh_hz")
+    if rates is not None:
+        if (not isinstance(rates, list) or not 1 <= len(rates) <= 16
+                or any(type(rate) is not int or not 1 <= rate <= 240 for rate in rates)
+                or len(set(rates)) != len(rates)):
+            sys.exit("profile supported_refresh_hz must contain 1 to 16 distinct integers between 1 and 240")
+        if p.get("refresh_hz") not in rates:
+            sys.exit("profile supported_refresh_hz must include the active refresh_hz")
     camera_ids = p.get("camera_ids")
     if camera_ids is not None:
         if (not isinstance(camera_ids, list) or not 1 <= len(camera_ids) <= 16
@@ -623,6 +631,7 @@ def _build_image(a, p, propmap, base, ctx):
                 abi_framework.patch_framework_jar(
                     dst, api=int(base["sdk"] or p["sdk"]),
                     architecture=architecture, refresh_hz=refresh_hz,
+                    supported_refresh_hz=p.get("supported_refresh_hz"),
                     camera_ids=camera_ids,
                 )
             except Exception as e:

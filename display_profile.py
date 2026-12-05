@@ -1,6 +1,7 @@
 """Report a profile's refresh rate through app-facing Display APIs."""
 
 import re
+import struct
 
 
 DISPLAY = "Landroid/view/Display;"
@@ -13,7 +14,7 @@ METHODS = {
 }
 
 
-def patch_display_smali(path, refresh_hz):
+def patch_display_smali(path, refresh_hz, supported_refresh_hz=None):
     text = path.read_text()
     if "redroProfileRefreshRate()I" in text:
         raise RuntimeError("Display refresh reporting is already patched. Use an unpatched base image.")
@@ -27,10 +28,14 @@ def patch_display_smali(path, refresh_hz):
         text, count = original.subn(f".method private redroOriginal_{name}(){result}", text)
         if count != 1:
             raise RuntimeError(f"Expected exactly one public Display.{name}() in framework.jar")
-    path.write_text(text.rstrip() + "\n\n" + _wrappers(refresh_hz, declarations).strip() + "\n")
+    rates = supported_refresh_hz if supported_refresh_hz is not None else [refresh_hz]
+    wrappers = _wrappers(refresh_hz, rates, declarations)
+    path.write_text(text.rstrip() + "\n\n" + wrappers.strip() + "\n")
 
 
-def _wrappers(refresh_hz, declarations):
+def _wrappers(refresh_hz, rates, declarations):
+    # DEX array payloads store the float representation as raw 32-bit words.
+    rate_words = "\n".join(f"        0x{struct.pack('>f', rate).hex()}" for rate in rates)
     return f"""
 .method private redroProfileRefreshRate()I
     .locals 2
@@ -68,72 +73,116 @@ def _wrappers(refresh_hz, declarations):
 .end method
 
 {declarations["getSupportedRefreshRates"]}getSupportedRefreshRates()[F
-    .locals 3
+    .locals 1
     invoke-direct {{p0}}, {DISPLAY}->redroProfileRefreshRate()I
     move-result v0
     if-eqz v0, :original
-    int-to-float v0, v0
-    const/4 v1, 0x1
-    new-array v1, v1, [F
-    const/4 v2, 0x0
-    aput v0, v1, v2
-    return-object v1
+    invoke-static {{}}, {DISPLAY}->redroProfileRefreshRates()[F
+    move-result-object v0
+    return-object v0
     :original
     invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getSupportedRefreshRates()[F
-    move-result-object v1
-    return-object v1
+    move-result-object v0
+    return-object v0
+.end method
+
+.method private static redroProfileRefreshRates()[F
+    .locals 1
+    const/16 v0, {len(rates)}
+    new-array v0, v0, [F
+    fill-array-data v0, :rates
+    return-object v0
+
+    :rates
+    .array-data 4
+{rate_words}
+    .end array-data
 .end method
 
 {declarations["getMode"]}getMode(){MODE}
-    .locals 2
+    .locals 3
     invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getMode(){MODE}
     move-result-object v0
     invoke-direct {{p0}}, {DISPLAY}->redroProfileRefreshRate()I
     move-result v1
     if-eqz v1, :original
+    if-eqz v0, :original
     int-to-float v1, v1
-    invoke-static {{v0, v1}}, {DISPLAY}->redroModeWithRefreshRate({MODE}F){MODE}
+    invoke-virtual {{v0}}, {MODE}->getModeId()I
+    move-result v2
+    invoke-static {{v0, v2, v1}}, {DISPLAY}->redroModeWithRefreshRate({MODE}IF){MODE}
     move-result-object v0
     :original
     return-object v0
 .end method
 
 {declarations["getSupportedModes"]}getSupportedModes()[{MODE}
-    .locals 5
+    .locals 10
     invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getSupportedModes()[{MODE}
     move-result-object v0
     invoke-direct {{p0}}, {DISPLAY}->redroProfileRefreshRate()I
     move-result v1
     if-eqz v1, :result
+    invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getMode(){MODE}
+    move-result-object v2
+    if-eqz v2, :result
     int-to-float v1, v1
-    array-length v2, v0
-    const/4 v3, 0x0
-    :next
-    if-ge v3, v2, :result
-    aget-object v4, v0, v3
-    invoke-static {{v4, v1}}, {DISPLAY}->redroModeWithRefreshRate({MODE}F){MODE}
-    move-result-object v4
-    aput-object v4, v0, v3
-    add-int/lit8 v3, v3, 0x1
-    goto :next
+    invoke-virtual {{v2}}, {MODE}->getModeId()I
+    move-result v3
+    move v4, v3
+
+    # Keep the active mode's real ID. Allocate additional IDs above the native set.
+    const/4 v5, 0x0
+    array-length v6, v0
+    :find_max_id
+    if-ge v5, v6, :load_rates
+    aget-object v7, v0, v5
+    invoke-virtual {{v7}}, {MODE}->getModeId()I
+    move-result v7
+    invoke-static {{v4, v7}}, Ljava/lang/Math;->max(II)I
+    move-result v4
+    add-int/lit8 v5, v5, 0x1
+    goto :find_max_id
+
+    :load_rates
+    invoke-static {{}}, {DISPLAY}->redroProfileRefreshRates()[F
+    move-result-object v5
+    array-length v6, v5
+    new-array v0, v6, [{MODE}
+    const/4 v7, 0x0
+    :build_modes
+    if-ge v7, v6, :result
+    aget v8, v5, v7
+    cmpl-float v9, v8, v1
+    if-nez v9, :allocate_id
+    move v9, v3
+    goto :create_mode
+
+    :allocate_id
+    add-int/lit8 v4, v4, 0x1
+    move v9, v4
+
+    :create_mode
+    invoke-static {{v2, v9, v8}}, {DISPLAY}->redroModeWithRefreshRate({MODE}IF){MODE}
+    move-result-object v9
+    aput-object v9, v0, v7
+    add-int/lit8 v7, v7, 0x1
+    goto :build_modes
+
     :result
     return-object v0
 .end method
 
-.method private static redroModeWithRefreshRate({MODE}F){MODE}
+.method private static redroModeWithRefreshRate({MODE}IF){MODE}
     .locals 5
-    if-eqz p0, :original
-    invoke-virtual {{p0}}, {MODE}->getModeId()I
-    move-result v1
+    move v1, p1
     invoke-virtual {{p0}}, {MODE}->getPhysicalWidth()I
     move-result v2
     invoke-virtual {{p0}}, {MODE}->getPhysicalHeight()I
     move-result v3
-    move v4, p1
+    move v4, p2
     new-instance v0, {MODE}
     invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V
     return-object v0
-    :original
-    return-object p0
 .end method
 """

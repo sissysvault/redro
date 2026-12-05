@@ -42,6 +42,7 @@ class ProfileCatalogTest(unittest.TestCase):
                     "api": int(sdk),
                     "architecture": False,
                     "refresh_hz": profile.get("refresh_hz"),
+                    "supported_refresh_hz": profile.get("supported_refresh_hz"),
                     "camera_ids": tuple(profile.get("camera_ids") or ["0", "1"]),
                 })
 
@@ -60,6 +61,26 @@ class ProfileCatalogTest(unittest.TestCase):
                     self.assertIn(f"androidboot.display_{field}={profile.get(field) or default}", args)
                 if profile.get("render_fps") is not None:
                     self.assertIn(f"androidboot.display_fps={profile['render_fps']}", args)
+
+    def test_catalog_supports_multiple_display_rates(self):
+        profile = redro.load_pool(CATALOG)[0]
+        profile.update(refresh_hz=90, supported_refresh_hz=[60, 90, 120], render_fps=15)
+        redro.validate(profile)
+        for invalid in ([60, 120], [90, 90], [90, True], [90, 241], []):
+            with self.subTest(rates=invalid):
+                with self.assertRaisesRegex(SystemExit, "profile supported_refresh_hz"):
+                    redro.validate(dict(profile, supported_refresh_hz=invalid))
+
+        source = {
+            "name": profile["marketname"],
+            "build_fingerprint": redro.fingerprint(profile),
+            "refresh_hz": 90,
+            "supported_refresh_hz": [60, 90, 120],
+            "render_fps": 15,
+        }
+        imported = redro._from_mfp(source)
+        for key in ("refresh_hz", "supported_refresh_hz", "render_fps"):
+            self.assertEqual(imported[key], profile[key])
 
     def test_android_12l_requires_explicit_base(self):
         profile = next(p for p in redro.load_pool(CATALOG) if p["sdk"] == "32")

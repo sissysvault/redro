@@ -160,7 +160,7 @@ def _run(args):
 
 
 def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
-                        camera_ids=None):
+                        supported_refresh_hz=None, camera_ids=None):
     """Apply the requested app-facing profile changes in one framework rebuild."""
     jar_path = os.path.abspath(jar_path)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
@@ -176,7 +176,8 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
             pending["Landroid/os/Build;"] = ("android/os/Build.smali", _patch_build_smali)
         if refresh_hz is not None:
             pending[DISPLAY] = ("android/view/Display.smali",
-                                partial(patch_display_smali, refresh_hz=refresh_hz))
+                                partial(patch_display_smali, refresh_hz=refresh_hz,
+                                        supported_refresh_hz=supported_refresh_hz))
         if camera_ids:
             pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
                                        partial(patch_camera_manager_smali, camera_ids=camera_ids))
