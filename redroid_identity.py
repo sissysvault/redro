@@ -87,6 +87,10 @@ def _from_mfp(e):
         "gpu_vendor_id": e.get("gpu_vendor_id"), "gpu_device_id": e.get("gpu_device_id"),
         "opengles_version": e.get("opengles_version"),
     }
+    for key in ("sensor_metadata", "sensors_disabled", "refresh_hz", "render_fps",
+                "battery_mah", "camera_ids"):
+        if key in e:
+            p[key] = e[key]
     return p
 
 def load_pool(from_file):
