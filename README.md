@@ -42,10 +42,10 @@ python3 redroid_identity.py preview pixel7_a13
 python3 redroid_identity.py build pixel7_a13 --tag redroid-id:p7
 
 # build a full device profile (all layers): identity + ABI + HAL rename + display +
-# GL renderer + hardware services (sensors / battery / GPS / NFC / lights)
+# GL renderer + hardware services (sensors / battery / GPS / NFC / lights / camera flags)
 python3 redroid_identity.py build pixel7_a13 --tag redroid-id:full \
     --abi-decouple --uname-spoof --hal-rename --disp-rename --gl-spoof \
-    --sensors --health --gnss --nfc --lights
+    --sensors --health --gnss --nfc --lights --camera-spoof
 
 # launch (adds boot args + the profile's display)
 python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799 --disp-rename
@@ -81,6 +81,7 @@ whole fleet if you like.
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
+| **Camera presence** (`--camera-spoof`) | `PackageManager.hasSystemFeature()` reports a rear camera, front camera, and any camera | vendor permission XML; no capture device or camera frames |
 | **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
 The ported HALs are standard AOSP reference implementations extracted from a public
@@ -114,15 +115,15 @@ libc hook.
 ## Roadmap
 
 Already built: identity (all partitions), boot state, CPU report, ABI, HAL rename,
-display, container surfaces, serial/radio, GL renderer, and the sensors / battery /
-GPS / NFC / lights hardware services.
+display, container surfaces, serial/radio, GL renderer, camera feature checks, and
+the sensors / battery / GPS / NFC / lights hardware services.
 
 The next stretch is making every remaining surface read as a real phone — each item
 achievable in software on the same x86 container, no special hardware needed:
 
-- [ ] **Camera input** — a working camera through a v4l2-backed external-camera HAL
-  fed by a test video source (`v4l2loopback` + a looping clip), or built from AOSP,
-  so camera-dependent app flows run without a physical camera.
+- [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
+  and any camera through `--camera-spoof`; camera capture and camera IDs are not
+  supplied.
 - [x] **App-visible arm64-only ABI list** — return `[arm64-v8a, armeabi-v7a, armeabi]`
   to app-facing `Build` APIs with no x86 entry, via a per-process ABI-decoupling layer
   that leaves the package manager's install ABI unchanged.
@@ -150,6 +151,7 @@ achievable in software on the same x86 container, no special hardware needed:
 - `socs.json` — SoC → CPU core topology
 - `profiles/` — native device profiles; also loads `mobile_fingerprints.json`
 - `assets/` — the ported AOSP HAL binaries (sensors / health / gnss / nfc / lights)
+  and the camera feature declaration
 
 ## Notes baked into the tooling
 

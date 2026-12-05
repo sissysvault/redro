@@ -478,6 +478,13 @@ LIGHTS_ASSETS = {
     "lights/lights-default.xml": ("vendor/etc/vintf/manifest/lights-default.xml", 0o644),
 }
 
+# Camera-presence spoof: PackageManager reports rear, front, and any camera.
+# This does not attach a capture device or claim that camera frames work.
+CAMERA_ASSETS = {
+    "camera/android.hardware.camera.xml":
+        ("vendor/etc/permissions/android.hardware.camera.xml", 0o644),
+}
+
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 def patch_gl(path, gpu, p):
     """Patch SwiftShader Vulkan names and property IDs without changing ELF layout."""
@@ -654,6 +661,7 @@ def cmd_build(a):
     if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
     if a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
     if a.lights:  hal_sets.append(("lights", LIGHTS_ASSETS))
+    if a.camera_spoof: hal_sets.append(("camera", CAMERA_ASSETS))
     for label, assets in hal_sets:
         for asset, (dest, mode) in assets.items():
             src = os.path.join(ASSETS_DIR, asset)
@@ -739,6 +747,7 @@ def main():
             s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
+            s.add_argument("--camera-spoof", action="store_true", help="declare rear, front, and any camera in PackageManager features")
             s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
