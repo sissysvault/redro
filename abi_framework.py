@@ -9,7 +9,11 @@ import re
 import subprocess
 import tempfile
 import zipfile
+from functools import partial
 from pathlib import Path
+
+from camera_profile import CAMERA_MANAGER, patch_camera_manager_smali
+from display_profile import DISPLAY, patch_display_smali
 
 
 BUILD_FIELDS = (
@@ -147,37 +151,61 @@ def _patch_activity_thread_smali(path):
 
 
 def _run(args):
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        return subprocess.run(args, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or error.stdout or "").strip()
+        message = f"{args[0]} {args[1]} failed with status {error.returncode}"
+        raise RuntimeError(f"{message}:\n{detail[-2000:]}" if detail else message) from error
 
 
-def patch_framework_jar(jar_path, api=33):
-    """Patch framework.jar for per-app ABI fields and Java's os.arch property."""
+def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
+                        camera_ids=None):
+    """Apply the requested app-facing profile changes in one framework rebuild."""
     jar_path = os.path.abspath(jar_path)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
         root = os.path.abspath(temp)
         with zipfile.ZipFile(jar_path, "r") as source:
             infos = source.infolist()
             entries = {info.filename: source.read(info.filename) for info in infos}
-        required = ("classes.dex", "classes2.dex")
-        missing = [entry for entry in required if entry not in entries]
-        if missing:
-            raise RuntimeError(f"framework.jar is missing dex entries: {missing}")
+        patches = {}
+        pending = {}
+        if architecture:
+            pending["Landroid/app/ActivityThread;"] = (
+                "android/app/ActivityThread.smali", _patch_activity_thread_smali)
+            pending["Landroid/os/Build;"] = ("android/os/Build.smali", _patch_build_smali)
+        if refresh_hz is not None:
+            pending[DISPLAY] = ("android/view/Display.smali",
+                                partial(patch_display_smali, refresh_hz=refresh_hz))
+        if camera_ids:
+            pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
+                                       partial(patch_camera_manager_smali, camera_ids=camera_ids))
+        if pending:
+            for name, data in entries.items():
+                if not re.fullmatch(r"classes\d*\.dex", name):
+                    continue
+                dex = Path(root, name)
+                dex.write_bytes(data)
+                classes = set(_run(["baksmali", "list", "classes", str(dex)]).stdout.splitlines())
+                for descriptor in tuple(pending):
+                    if descriptor in classes:
+                        patches.setdefault(name, []).append(pending.pop(descriptor))
+                if not pending:
+                    break
+            if pending:
+                raise RuntimeError(f"Classes missing from framework.jar: {', '.join(pending)}")
 
         patched = {}
-        for dex_name, class_name, patcher in (
-            ("classes2.dex", "android/os/Build.smali", _patch_build_smali),
-            ("classes.dex", "android/app/ActivityThread.smali", _patch_activity_thread_smali),
-        ):
+        for dex_name, class_patches in patches.items():
             dex_path = os.path.join(root, dex_name)
             smali_dir = os.path.join(root, dex_name + ".smali")
             output_dex = os.path.join(root, dex_name + ".patched.dex")
-            with open(dex_path, "wb") as out:
-                out.write(entries[dex_name])
             _run(["baksmali", "disassemble", "-a", str(api), dex_path, "-o", smali_dir])
-            class_path = os.path.join(smali_dir, class_name)
-            if not os.path.isfile(class_path):
-                raise RuntimeError(f"{class_name} was not found in {dex_name}")
-            patcher(Path(class_path))
+            for class_name, patcher in class_patches:
+                class_path = Path(smali_dir, class_name)
+                if not class_path.is_file():
+                    raise RuntimeError(f"{class_name} was not found in {dex_name}")
+                patcher(class_path)
             result = _run(["smali", "assemble", "-a", str(api), "-o", output_dex, smali_dir])
             if not os.path.isfile(output_dex):
                 detail = result.stderr[-1500:].strip()

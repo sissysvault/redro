@@ -29,6 +29,7 @@ import uname_spoof
 import gms_checkin
 import sensor_metadata
 import block_rootfs
+from camera_profile import camera_ids_for_profile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
@@ -125,6 +126,17 @@ def validate(p):
     missing = [k for k in REQUIRED if not p.get(k)]
     if missing:
         sys.exit(f"profile {p.get('id')} missing/empty: {missing}")
+    for field in ("refresh_hz", "render_fps"):
+        rate = p.get(field)
+        if rate is not None and (type(rate) is not int or not 1 <= rate <= 240):
+            sys.exit(f"profile {field} must be an integer between 1 and 240")
+    camera_ids = p.get("camera_ids")
+    if camera_ids is not None:
+        if (not isinstance(camera_ids, list) or not 1 <= len(camera_ids) <= 16
+                or any(not isinstance(i, str) or not re.fullmatch(r"[0-9]{1,4}", i)
+                       for i in camera_ids)
+                or len(set(camera_ids)) != len(camera_ids)):
+            sys.exit("profile camera_ids must contain 1 to 16 distinct numeric strings")
 
 # ---------------- identity computation ----------------
 def fingerprint(p): return f"{p['brand']}/{p['product']}/{p['device']}:{p['release']}/{p['build_id']}/{p['incremental']}:{p['type']}/{p['tags']}"
@@ -564,23 +576,29 @@ def cmd_build(a):
             copied.append(path); print(f"    + /{path} (arch-spoof)")
 
     framework_copies = []
-    if a.abi_decouple or a.uname_spoof:
+    architecture = a.abi_decouple or a.uname_spoof
+    refresh_hz = p.get("refresh_hz")
+    camera_ids = camera_ids_for_profile(p) if a.camera_spoof else None
+    if architecture or refresh_hz is not None or camera_ids:
         cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
         try:
-            if a.abi_decouple or a.uname_spoof:
-                framework, mode = cp_bytes(cid, "system/framework/framework.jar")
-                if framework is None:
-                    sys.exit("Architecture overrides require system/framework/framework.jar in the base image")
-                dst = os.path.join(ctx, "system/framework/framework.jar")
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as f: f.write(framework)
-                os.chmod(dst, mode)
-                try:
-                    abi_framework.patch_framework_jar(dst, api=int(p["sdk"]))
-                except Exception as e:
-                    sys.exit(f"Architecture framework patch failed: {e}")
-                framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
-                print("    + /system/framework/framework.jar (per-app ABI and os.arch)")
+            framework, mode = cp_bytes(cid, "system/framework/framework.jar")
+            if framework is None:
+                sys.exit("App profile overrides require system/framework/framework.jar in the base image")
+            dst = os.path.join(ctx, "system/framework/framework.jar")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(framework)
+            os.chmod(dst, mode)
+            try:
+                abi_framework.patch_framework_jar(
+                    dst, api=int(p["sdk"]), architecture=architecture, refresh_hz=refresh_hz,
+                    camera_ids=camera_ids,
+                )
+            except Exception as e:
+                sys.exit(f"App profile framework patch failed: {e}")
+            framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
+            print("    + /system/framework/framework.jar (app profile overrides)")
 
             if a.uname_spoof:
                 for arch, source in (
@@ -756,6 +774,9 @@ def cmd_run(a):
             "androidboot.flash.locked=1", "androidboot.veritymode=enforcing",
             f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal",
             f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
+    render_fps = p.get("render_fps")
+    if render_fps is not None:
+        args.append(f"androidboot.{d}_fps={render_fps}")
     cmd = ["docker","run","-itd","--privileged","--name",name]
     if a.network: cmd += ["--network", a.network]
     if a.block_rootfs:
@@ -797,7 +818,8 @@ def main():
             s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
-            s.add_argument("--camera-spoof", action="store_true", help="declare rear, front, and any camera in PackageManager features")
+            s.add_argument("--camera-spoof", action="store_true",
+                           help="declare camera features and use profile IDs if Camera2 reports none")
             s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")
             s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
         if n == "run":

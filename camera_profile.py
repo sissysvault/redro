@@ -1,0 +1,59 @@
+"""Add profile camera IDs to an otherwise empty Camera2 enumeration."""
+
+import re
+
+
+CAMERA_MANAGER = "Landroid/hardware/camera2/CameraManager;"
+DEFAULT_CAMERA_IDS = ("0", "1")
+
+
+def camera_ids_for_profile(profile):
+    """Default to the two cameras advertised by the feature declarations."""
+    return tuple(profile.get("camera_ids") or DEFAULT_CAMERA_IDS)
+
+
+def patch_camera_manager_smali(path, camera_ids):
+    text = path.read_text()
+    if "redroOriginal_getCameraIdList()" in text:
+        raise RuntimeError("Camera ID reporting is already patched. Use an unpatched base image.")
+    original = re.compile(r"(?m)^(\.method public (?:final )?(?:whitelist )?)getCameraIdList\(\)\[Ljava/lang/String;$")
+    match = original.search(text)
+    if match is None:
+        raise RuntimeError("Expected a public CameraManager.getCameraIdList()")
+    text, count = original.subn(
+        ".method private redroOriginal_getCameraIdList()[Ljava/lang/String;", text
+    )
+    if count != 1:
+        raise RuntimeError("Expected one public CameraManager.getCameraIdList()")
+    fill = []
+    for index, camera_id in enumerate(camera_ids):
+        fill.extend((
+            f'    const-string v1, "{camera_id}"',
+            f"    const/16 v2, {index}",
+            "    aput-object v1, v0, v2",
+        ))
+    fill_smali = "\n".join(fill)
+    wrapper = f"""
+{match[1]}getCameraIdList()[Ljava/lang/String;
+    .locals 3
+    .annotation system Ldalvik/annotation/Throws;
+        value = {{Landroid/hardware/camera2/CameraAccessException;}}
+    .end annotation
+
+    invoke-direct {{p0}}, {CAMERA_MANAGER}->redroOriginal_getCameraIdList()[Ljava/lang/String;
+    move-result-object v0
+    array-length v1, v0
+    if-nez v1, :result
+    invoke-static {{}}, Landroid/os/Process;->myUid()I
+    move-result v1
+    invoke-static {{v1}}, Landroid/os/UserHandle;->isApp(I)Z
+    move-result v1
+    if-eqz v1, :result
+    const/16 v1, {len(camera_ids)}
+    new-array v0, v1, [Ljava/lang/String;
+{fill_smali}
+    :result
+    return-object v0
+.end method
+"""
+    path.write_text(text.rstrip() + "\n\n" + wrapper.strip() + "\n")

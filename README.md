@@ -78,6 +78,7 @@ whole fleet if you like.
 | **Native architecture** (`--uname-spoof`) | App-process `uname()` and Java `os.arch` report `aarch64`; system services retain x86 | Patched bionic `libc.so`, framework hook, early-boot bind mount |
 | **HAL** (`--hal-rename`) | `ro.hardware` = the device board; gralloc / hwcomposer HAL named after the board | HAL `.so` copy + entrypoint |
 | **Display** (`--disp-rename`) | board-neutral `ro.boot.display_*` props; no residual container identifiers in `getprop` | same-length byte patch of vendor binaries + rc |
+| **Display refresh profile** | The default internal display's Java APIs report the profile's configured refresh rate | `refresh_hz` is applied at build time to `framework.jar`; `render_fps` sets the actual composer rate at launch |
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
 | **GL** (`--gl-spoof`) | device GPU name and Vulkan vendor/device IDs, plus Android's GLES 3.2 feature version | byte patch of `vulkan.pastel.so` + `ro.opengles.version` |
@@ -86,7 +87,7 @@ whole fleet if you like.
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
-| **Camera presence** (`--camera-spoof`) | `PackageManager.hasSystemFeature()` reports a rear camera, front camera, and any camera | vendor permission XML; no capture device or camera frames |
+| **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
@@ -128,8 +129,11 @@ The remaining work is making every surface read as a real phone while keeping th
 same x86 container and avoiding special hardware:
 
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
-  and any camera through `--camera-spoof`; camera capture and camera IDs are not
-  supplied.
+  and any camera through `--camera-spoof`.
+- [ ] **Camera IDs** — `--camera-spoof` supplies `0` and `1` for every profile by
+  default when Camera2 would return an empty list. A profile can override the
+  fallback with `camera_ids`. Runtime verification from an app UID is pending. Camera
+  characteristics and capture still depend on the base image's camera service.
 - [x] **App-visible arm64-only ABI list** — return `[arm64-v8a, armeabi-v7a, armeabi]`
   to app-facing `Build` APIs with no x86 entry, via a per-process ABI-decoupling layer
   that leaves the package manager's install ABI unchanged.
@@ -143,6 +147,19 @@ same x86 container and avoiding special hardware:
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the
   Android ID appears; the base image must include GMS and reach a validated network.
+
+Display refresh reporting and camera ID enumeration use `baksmali` and `smali`
+at build time. Redro finds the affected classes in the selected base image's
+framework DEX files. Use a base with the same Android SDK as the selected
+profile. Display reporting covers `Display.getRefreshRate()`, the active mode,
+and supported mode queries from application UIDs. The compositor, native frame
+callbacks, and system services use the actual renderer rate.
+
+The catalog spans SDK 27, 30, 32, 33, 34, and 35. The Camera2 enumeration and
+display method signatures used by these patches were checked against AOSP
+source at those levels. The Android 13 framework also assembled with the
+Camera2 fallback. Source and assembly checks do not establish guest runtime
+behavior on all six SDKs.
 
 ## Startup benchmarks
 
