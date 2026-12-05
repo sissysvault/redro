@@ -23,8 +23,8 @@ coherent across reboots — no runtime pieces to keep in sync, nothing to drift.
 ## Built for testing
 
 This project is for QA teams, app developers and researchers who want to exercise
-device-dependent code paths — build properties, ABI reports, sensor and camera input,
-radio/NFC state — on their own apps and images, in a repeatable container. It's a
+device-dependent code paths — build properties, ABI reports, sensor data, camera
+presence, radio/NFC state — on their own apps and images, in a repeatable container. It's a
 small, focused tool with a lot of care put into making simulated device profiles feel
 real, and a long roadmap ahead of it.
 
@@ -53,6 +53,11 @@ python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799 -
 # build a GMS image with first-boot check-in retries (base must include GMS)
 python3 redroid_identity.py build pixel7_a13 --base redroid-id:gms \
     --gms-checkin --tag redroid-id:p7-gms
+
+# prepare a block-backed rootfs variant, then launch it without Docker overlayfs
+python3 redroid_identity.py build pixel7_a13 --tag redroid-id:p7-ext4 --block-rootfs
+python3 redroid_identity.py run pixel7_a13 --image redroid-id:p7-ext4 \
+    --name pixel7-ext4 --port 5799 --block-rootfs
 ```
 
 Selection: profile `id`, model name, or `--random` for a fresh device every time.
@@ -82,6 +87,7 @@ whole fleet if you like.
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
 | **Camera presence** (`--camera-spoof`) | `PackageManager.hasSystemFeature()` reports a rear camera, front camera, and any camera | vendor permission XML; no capture device or camera frames |
+| **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
 The ported HALs are standard AOSP reference implementations extracted from a public
@@ -118,8 +124,8 @@ Already built: identity (all partitions), boot state, CPU report, ABI, HAL renam
 display, container surfaces, serial/radio, GL renderer, camera feature checks, and
 the sensors / battery / GPS / NFC / lights hardware services.
 
-The next stretch is making every remaining surface read as a real phone — each item
-achievable in software on the same x86 container, no special hardware needed:
+The remaining work is making every surface read as a real phone while keeping the
+same x86 container and avoiding special hardware:
 
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
   and any camera through `--camera-spoof`; camera capture and camera IDs are not
@@ -129,9 +135,8 @@ achievable in software on the same x86 container, no special hardware needed:
   that leaves the package manager's install ABI unchanged.
 - [x] **uname() / os.arch** — report arm64 to app native code with an app-scoped
   bionic patch and set Java `os.arch` for app processes.
-- [ ] **/proc/mounts** — present a phone-like mount table by running on a
-  block-device-backed (non-overlay) rootfs image, or adding a per-process mount
-  namespace, for apps that read mount state.
+- [x] **/proc/mounts** — `--block-rootfs` boots Android from a loop-backed ext4
+  root; the app-visible mount table reports ext4 at `/` and no Docker overlay.
 - [x] **GL identity finish** — patch the remaining Vulkan device-id and vendor fields
   in `vulkan.pastel.so` and report GL ES 3.2.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
@@ -147,6 +152,7 @@ achievable in software on the same x86 container, no special hardware needed:
 - `uname_spoof.py` — app-scoped bionic `uname()` patch for x86/x86_64 libc
 - `gms_checkin.py` — first-boot GSF check-in trigger and retry service
 - `sensor_metadata.py` — profile-aware sensor metadata, sensor selection, and live sample patching
+- `block_rootfs.py` / `rootfs_pivot.c` — ext4 root image preparation and pre-init root switch
 - `lpextract.py` — minimal `liblp` parser to extract a partition from a `super.img`
 - `socs.json` — SoC → CPU core topology
 - `profiles/` — native device profiles; also loads `mobile_fingerprints.json`

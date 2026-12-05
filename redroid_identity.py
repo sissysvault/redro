@@ -22,12 +22,13 @@ Subcommands:
   build   <sel> [--from FILE] [--base IMG] [--tag T] [--force]
   run     <sel> [--from FILE] [--image IMG] [--port P] [--name N] [--network NET]
 """
-import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile, struct
+import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile, struct, shutil
 import arch_spoof
 import abi_framework
 import uname_spoof
 import gms_checkin
 import sensor_metadata
+import block_rootfs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
@@ -687,6 +688,26 @@ def cmd_build(a):
             os.chmod(dst, mode)
             df.append(f"COPY {path} /{path}")
             print(f"    + /{path} (first-boot GSF check-in)")
+    if a.block_rootfs:
+        helper = block_rootfs.build_pivot_helper()
+        dest = "system/bin/redroid-rootfs-pivot"
+        staged = os.path.join(ctx, dest)
+        os.makedirs(os.path.dirname(staged), exist_ok=True)
+        shutil.copyfile(helper, staged)
+        os.chmod(staged, 0o755)
+        df.append(f"COPY {dest} /{dest}")
+        rc_asset = os.path.join(ASSETS_DIR, "blockroot/zz_redroid_blockroot.rc")
+        rc_dest = "system/etc/init/zz_redroid_blockroot.rc"
+        if not os.path.isfile(rc_asset):
+            sys.exit("--block-rootfs init rules are missing")
+        rc_staged = os.path.join(ctx, rc_dest)
+        os.makedirs(os.path.dirname(rc_staged), exist_ok=True)
+        shutil.copyfile(rc_asset, rc_staged)
+        os.chmod(rc_staged, 0o644)
+        df.append(f"COPY {rc_dest} /{rc_dest}")
+        df.append('LABEL io.redro.block-rootfs="true"')
+        print("    + /system/bin/redroid-rootfs-pivot (static ext4 root switch)")
+        print(f"    + /{rc_dest} (ext4 framebuffer permissions)")
     open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
@@ -703,6 +724,18 @@ def cmd_run(a):
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
+    rootfs_volume = None
+    if a.block_rootfs:
+        label = subprocess.run(
+            ["docker", "image", "inspect", "--format",
+             '{{index .Config.Labels "io.redro.block-rootfs"}}', image],
+            text=True, capture_output=True)
+        if label.returncode or label.stdout.strip() != "true":
+            sys.exit(f"{image} was not built with --block-rootfs")
+        try:
+            rootfs_volume = block_rootfs.prepare(image)
+        except Exception as e:
+            sys.exit(f"block-rootfs preparation failed: {e}")
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
     w = p.get("width") or 720; h = p.get("height") or 1280; dpi = p.get("dpi") or 320
     # redroid caps display sanely for a container; keep aspect but bound size.
@@ -717,7 +750,14 @@ def cmd_run(a):
             f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
     cmd = ["docker","run","-itd","--privileged","--name",name]
     if a.network: cmd += ["--network", a.network]
-    cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image] + args
+    if a.block_rootfs:
+        cmd += ["--entrypoint", "/system/bin/redroid-rootfs-pivot",
+                "-v", f"{rootfs_volume}:/redroid-rootfs"]
+    cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image]
+    if a.block_rootfs:
+        cmd += ["/redroid-rootfs", "/init", "qemu=1"] + args
+    else:
+        cmd += args
     print("[*]", " ".join(cmd))
     r = subprocess.run(cmd, text=True, capture_output=True)
     print(r.stdout.strip() or r.stderr.strip())
@@ -748,10 +788,12 @@ def main():
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
             s.add_argument("--camera-spoof", action="store_true", help="declare rear, front, and any camera in PackageManager features")
+            s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")
             s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
+            s.add_argument("--block-rootfs", action="store_true", help="use the ext4 root prepared for an image built with --block-rootfs")
             s.add_argument("--disp-rename", action="store_true", help="pass androidboot.display_* (match a --disp-rename image)")
         s.set_defaults(fn=fn)
     a = ap.parse_args(); a.fn(a)
