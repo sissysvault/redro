@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import time
+import uuid
 
 import block_rootfs
 
@@ -106,6 +107,52 @@ def wait_for_display(container, timeout):
     raise RuntimeError("The guest display did not turn fully on before the launch.")
 
 
+def measure_process(container, component, timeout):
+    """Time the Android launch request through creation of the app process."""
+    package = component.split("/", 1)[0]
+    marker = f"launch-{uuid.uuid4().hex}"
+    deadline = time.monotonic() + timeout
+    output = android(
+        container, "/system/bin/sh", "-c",
+        'am force-stop --user current "$1" && '
+        '/system/bin/log -t RedroStartup "$2" && '
+        'am start --user current -n "$3"',
+        "sh", package, marker, component, timeout=timeout,
+    )
+    process_ms = None
+    if "Error:" not in output:
+        while (remaining := deadline - time.monotonic()) > 0:
+            events = android(
+                container, "logcat", "-b", "main", "-b", "events", "-d", "-t", "2500",
+                "-v", "epoch", "-v", "usec", "-s", "RedroStartup", "am_proc_start",
+                timeout=remaining,
+            )
+            process_ms = process_event_time(events, marker, package)
+            if process_ms is not None:
+                break
+            time.sleep(0.25)
+    return {"android_process_start_ms": process_ms, "android_output": output}
+
+
+def process_event_time(events, marker, package):
+    started_at = None
+    for line in events.splitlines():
+        timestamp = re.match(r"^\s*(\d+\.\d+)\s", line)
+        if not timestamp:
+            continue
+        if line.endswith(f"RedroStartup: {marker}"):
+            started_at = float(timestamp[1])
+            continue
+        if started_at is None:
+            continue
+        event = re.search(r"\bam_proc_start:\s*\[[^,]+,[^,]+,[^,]+,([^,]+),([^,]+),", line)
+        if event and event[1].split(":", 1)[0] == package and event[2].endswith("activity"):
+            elapsed = float(timestamp[1]) - started_at
+            if elapsed >= 0:
+                return round(elapsed * 1000, 1)
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="phase", required=True)
@@ -121,6 +168,11 @@ def main():
     launch.add_argument("--timeout", type=int, default=60)
     launch.add_argument("--wake-display", action="store_true",
                         help="wake the display and dismiss the keyguard before each timed launch")
+    process = sub.add_parser("process", help="time creation of an app process, without waiting for UI")
+    process.add_argument("container")
+    process.add_argument("component")
+    process.add_argument("--runs", type=int, default=3)
+    process.add_argument("--timeout", type=int, default=20)
     args = parser.parse_args()
     if getattr(args, "timeout", 1) < 1 or getattr(args, "runs", 1) < 1:
         parser.error("--timeout and --runs must be positive")
@@ -131,6 +183,11 @@ def main():
             report = {"image": args.image, "volume": volume, "prepare_ms": elapsed_ms(start)}
         elif args.phase == "boot":
             report = measure_boot(args.container, args.timeout)
+        elif args.phase == "process":
+            report = {"component": args.component, "process_starts": [
+                measure_process(args.container, args.component, args.timeout)
+                for _ in range(args.runs)
+            ]}
         else:
             launches = []
             for _ in range(args.runs):

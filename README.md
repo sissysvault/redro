@@ -152,6 +152,7 @@ Run each phase separately on the Docker host with Python 3:
 python3 -m benchmarks.startup prepare redroid-id:p7-ext4
 python3 -m benchmarks.startup boot pixel7-ext4 --timeout 180
 python3 -m benchmarks.startup launch pixel7-ext4 package.name/package.name.LauncherActivity --runs 5 --wake-display
+python3 -m benchmarks.startup process pixel7-ext4 package.name/package.name.LauncherActivity --runs 5
 ```
 
 Use an image without a prepared ext4 volume for first-run measurements. Reuse the
@@ -163,6 +164,11 @@ display and dismisses the keyguard before each timed run. The runner force-stops
 before each run and records Android's `TotalTime` only when Android reports a
 successful cold launch. Keep the image, profile, app build, and host load
 comparable when repeating measurements.
+
+The `process` command measures from a guest log marker immediately before the
+launch request to Android's matching `am_proc_start` event. This captures app
+process creation separately from time to draw the first frame. It can report a
+sample when the display is asleep, but that sample cannot verify UI launch.
 
 One comparison on a 4-vCPU VPS used two copies of the same Android 13 Pixel 7
 image with fresh ext4 volumes:
@@ -219,6 +225,21 @@ On the same VPS, the loop setup phase was timed separately with four fresh
 seconds. Attaching the image and enabling direct I/O in the same helper
 container took 1.835 and 1.917 seconds. All four devices reported direct I/O
 enabled before being detached. This measures new loop attachments only.
+
+The Pixel 7 guest was also tested with Android's Zygote process-pool flag set to
+false, true, then false. The table gives the median request-to-process time
+across three samples per app and condition.
+
+| Flag | Settings | Reddit |
+|---|---:|---:|
+| False before | 111.5 ms | 114.1 ms |
+| True | 159.8 ms | 96.7 ms |
+| False after | 138.2 ms | 113.5 ms |
+
+The property changed, but no pool processes were observed in the samples. This
+does not establish a process-pool speedup. The original setting was restored.
+After restoring it, the published runner measured 88.0 and 93.8 ms for
+Settings, and 97.3 and 99.0 ms for Reddit. These are process-start samples.
 
 ## Files
 
