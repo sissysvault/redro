@@ -543,7 +543,12 @@ def cmd_build(a):
     if base["sdk"] and base["sdk"] != p["sdk"] and not a.force:
         sys.exit(f"COHERENCE ABORT: base is sdk {base['sdk']}, profile is sdk {p['sdk']}.\n"
                  f"    The real OS API level can't be hidden. Pick an sdk-{base['sdk']} profile or --force.")
-    ctx = tempfile.mkdtemp(prefix="redroid-id-"); copied = []
+    with tempfile.TemporaryDirectory(prefix="redroid-id-") as ctx:
+        _build_image(a, p, propmap, base, ctx)
+
+
+def _build_image(a, p, propmap, base, ctx):
+    copied = []
     hw = p.get("board") or p["device"]            # real ro.hardware for this device
     extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
     for path, part in PROP_FILES.items():
