@@ -183,6 +183,21 @@ commands returned in 7.944, 3.671, and 3.584 seconds. Android reported
 `LaunchState: UNKNOWN` and supplied no `TotalTime` for those attempts, so the
 runner recorded all three cold launch samples as missing.
 
+A follow-up restarted the same disposable Pixel 7 guest three times and changed
+only the ext4 loop device's read-ahead limit between runs. Loop reads are the
+change in sectors read, converted to GiB.
+
+| Run | Read-ahead | Docker start | Android boot complete | Loop reads |
+|---|---:|---:|---:|---:|
+| 1 | 128 KiB | — | Timed out at 100 s | 8.46 GiB |
+| 2 | 32 KiB | 0.843 s | 42.118 s | 0.66 GiB |
+| 3 | 128 KiB | 1.106 s | 36.562 s | 0.74 GiB |
+
+Run 1 reached PackageManager and then restarted zygote. The runs shared the same
+guest data, so the timed-out boot could have changed later runs' state. Host I/O
+pressure also varied. These results do not establish a read-ahead speedup. The
+original 128 KiB setting was restored.
+
 ## Files
 
 - `redroid_identity.py` — the builder (list / preview / build / run)

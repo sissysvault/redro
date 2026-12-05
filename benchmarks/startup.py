@@ -91,16 +91,16 @@ def measure_launch(container, component, timeout):
 
 def wait_for_display(container, timeout):
     """Wake the guest and wait for its display before starting the launch timer."""
-    android(container, "input", "keyevent", "KEYCODE_WAKEUP")
-    android(container, "wm", "dismiss-keyguard")
     deadline = time.monotonic() + timeout
+    android(container, "input", "keyevent", "KEYCODE_WAKEUP", timeout=timeout)
+    if (remaining := deadline - time.monotonic()) > 0:
+        android(container, "wm", "dismiss-keyguard", timeout=remaining)
     while (remaining := deadline - time.monotonic()) > 0:
         try:
-            policy = android(container, "dumpsys", "window", "policy",
-                             timeout=min(remaining, 5))
+            windows = android(container, "dumpsys", "window", timeout=min(remaining, 5))
         except subprocess.TimeoutExpired:
             continue
-        if re.search(r"\bmScreenOnFully=true\b", policy):
+        if re.search(r"\bmScreenOnFully=true\b", windows):
             return
         time.sleep(0.25)
     raise RuntimeError("The guest display did not turn fully on before the launch.")
