@@ -1,0 +1,75 @@
+import argparse
+import contextlib
+import io
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import redroid_identity as redro
+
+
+CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
+
+
+class ProfileCatalogTest(unittest.TestCase):
+    def test_catalog_build_and_launch(self):
+        profiles = redro.load_pool(CATALOG)
+        self.assertTrue(profiles)
+        self.assertEqual(len({p["id"] for p in profiles}), len(profiles))
+        for index, profile in enumerate(profiles):
+            with self.subTest(profile=profile["id"]):
+                sdk = profile["sdk"]
+                build = ["redroid_identity.py", "build", str(index), "--from", str(CATALOG),
+                         "--no-arch-spoof", "--camera-spoof"]
+                if sdk == "32":
+                    build += ["--base", "test/android:12l"]
+                props = {"system/build.prop": f"ro.build.version.sdk={sdk}\n"}
+                with (
+                    patch("sys.argv", build),
+                    patch.object(redro, "extract", return_value=props) as extract,
+                    patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+                    patch.object(redro.abi_framework, "patch_framework_jar") as framework,
+                    patch.object(redro.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 0, "test-id", "")),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    redro.main()
+                expected_image = ("test/android:12l" if sdk == "32" else
+                                  f"redroid/redroid:{redro.REDROID_RELEASES[sdk]}-latest")
+                extract.assert_called_once_with(expected_image)
+                self.assertEqual(framework.call_args.kwargs, {
+                    "api": int(sdk),
+                    "architecture": False,
+                    "refresh_hz": profile.get("refresh_hz"),
+                    "camera_ids": tuple(profile.get("camera_ids") or ["0", "1"]),
+                })
+
+                launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG),
+                          "--disp-rename"]
+                with (
+                    patch("sys.argv", launch),
+                    patch.object(redro.os, "makedirs"),
+                    patch.object(redro.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 0, "test-id", "")) as run,
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    redro.main()
+                args = run.call_args.args[0]
+                for field, default in (("width", 720), ("height", 1280), ("dpi", 320)):
+                    self.assertIn(f"androidboot.display_{field}={profile.get(field) or default}", args)
+                if profile.get("render_fps") is not None:
+                    self.assertIn(f"androidboot.display_fps={profile['render_fps']}", args)
+
+    def test_android_12l_requires_explicit_base(self):
+        profile = next(p for p in redro.load_pool(CATALOG) if p["sdk"] == "32")
+        args = argparse.Namespace(profile=profile["id"], base=None)
+        vars(args)["from"] = CATALOG
+        with patch.object(redro, "extract") as extract:
+            with self.assertRaisesRegex(SystemExit, "Use --base with an SDK 32 image"):
+                redro.cmd_build(args)
+        extract.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

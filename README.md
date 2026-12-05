@@ -65,6 +65,19 @@ From a `--from` pool also by list index. Each instance gets its own generated
 phone-style serial, so parallel test containers stay fully independent — spin up a
 whole fleet if you like.
 
+Use the same catalog and profile when you build and launch an image:
+
+```sh
+python3 redroid_identity.py build --from mobile_fingerprints.json xiaomi_11t_pro \
+    --camera-spoof --disp-rename
+python3 redroid_identity.py run --from mobile_fingerprints.json xiaomi_11t_pro \
+    --disp-rename
+```
+
+Builds select a [published redroid image](https://hub.docker.com/r/redroid/redroid)
+by the profile's Android SDK. For SDK 32 (Android 12L), pass a matching custom
+image with `--base`. The same option lets you select your own base for any SDK.
+
 ## Layers (what each one simulates)
 
 | Layer | Simulates | How |
@@ -78,6 +91,7 @@ whole fleet if you like.
 | **Native architecture** (`--uname-spoof`) | App-process `uname()` and Java `os.arch` report `aarch64`; system services retain x86 | Patched bionic `libc.so`, framework hook, early-boot bind mount |
 | **HAL** (`--hal-rename`) | `ro.hardware` = the device board; gralloc / hwcomposer HAL named after the board | HAL `.so` copy + entrypoint |
 | **Display** (`--disp-rename`) | board-neutral `ro.boot.display_*` props; no residual container identifiers in `getprop` | same-length byte patch of vendor binaries + rc |
+| **Display geometry** | The profile's width, height, and density | Supplied to the compositor at launch |
 | **Display refresh profile** | The default internal display's Java APIs report the profile's configured refresh rate | `refresh_hz` is applied at build time to `framework.jar`; `render_fps` sets the actual composer rate at launch |
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |

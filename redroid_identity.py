@@ -35,6 +35,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
 SOCS = os.path.join(HERE, "socs.json")
 
+# Published redroid releases by Android SDK. Android 12L (32) needs a custom base.
+REDROID_RELEASES = {
+    "27": "8.1.0",
+    "28": "9.0.0",
+    "29": "10.0.0",
+    "30": "11.0.0",
+    "31": "12.0.0",
+    "33": "13.0.0",
+    "34": "14.0.0",
+    "35": "15.0.0",
+    "36": "16.0.0",
+}
+
 # every build.prop redroid ships -> the partition it owns
 PROP_FILES = {
     "system/build.prop": "system",
@@ -531,6 +544,13 @@ def patch_gl(path, gpu, p):
 
 def cmd_build(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    profile_sdk = str(p["sdk"])
+    if a.base is None:
+        release = REDROID_RELEASES.get(profile_sdk)
+        if release is None:
+            sys.exit(f"No default redroid image for SDK {profile_sdk}. "
+                     f"Use --base with an SDK {profile_sdk} image.")
+        a.base = f"redroid/redroid:{release}-latest"
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
@@ -540,7 +560,7 @@ def cmd_build(a):
     if not propmap: sys.exit("no build.prop extracted from base")
     print(f"[*] found {len(propmap)} build.prop files in base")
     base = base_atoms(propmap)
-    if base["sdk"] and base["sdk"] != p["sdk"] and not a.force:
+    if base["sdk"] and base["sdk"] != profile_sdk and not a.force:
         sys.exit(f"COHERENCE ABORT: base is sdk {base['sdk']}, profile is sdk {p['sdk']}.\n"
                  f"    The real OS API level can't be hidden. Pick an sdk-{base['sdk']} profile or --force.")
     with tempfile.TemporaryDirectory(prefix="redroid-id-") as ctx:
@@ -597,7 +617,8 @@ def _build_image(a, p, propmap, base, ctx):
             os.chmod(dst, mode)
             try:
                 abi_framework.patch_framework_jar(
-                    dst, api=int(p["sdk"]), architecture=architecture, refresh_hz=refresh_hz,
+                    dst, api=int(base["sdk"] or p["sdk"]),
+                    architecture=architecture, refresh_hz=refresh_hz,
                     camera_ids=camera_ids,
                 )
             except Exception as e:
@@ -768,12 +789,13 @@ def cmd_run(a):
         except Exception as e:
             sys.exit(f"block-rootfs preparation failed: {e}")
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
-    w = p.get("width") or 720; h = p.get("height") or 1280; dpi = p.get("dpi") or 320
-    # redroid caps display sanely for a container; keep aspect but bound size.
+    w = int(p.get("width") or 720)
+    h = int(p.get("height") or 1280)
+    dpi = p.get("dpi") or 320
     # --disp-rename images read ro.boot.display_* (no "redroid" tell); plain images
     # read ro.boot.redroid_*. The arg prefix must match how the image was built.
     d = "display" if a.disp_rename else "redroid"
-    args = [f"androidboot.{d}_width={min(int(w),1080)}", f"androidboot.{d}_height={min(int(h),2400)}",
+    args = [f"androidboot.{d}_width={w}", f"androidboot.{d}_height={h}",
             f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode=guest",
             "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
             "androidboot.flash.locked=1", "androidboot.veritymode=enforcing",
@@ -809,7 +831,7 @@ def main():
             s.add_argument("--random", action="store_true")
         if n == "list": s.add_argument("--sdk")
         if n == "build":
-            s.add_argument("--base", default="redroid/redroid:13.0.0-latest")
+            s.add_argument("--base", help="base Docker image (defaults to redroid for the profile's SDK)")
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
             s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
             s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
