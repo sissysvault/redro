@@ -198,6 +198,28 @@ guest data, so the timed-out boot could have changed later runs' state. Host I/O
 pressure also varied. These results do not establish a read-ahead speedup. The
 original 128 KiB setting was restored.
 
+A second comparison held the disposable guest's ext4 volume open with a
+read-only mount in a separate Docker container across one restart. The guest
+reused the same Pixel profile and data directory in all four runs.
+
+| Run | Android boot complete |
+|---|---:|
+| Unmounted before start | 75.857 s |
+| First boot with volume held open | 69.276 s |
+| Restart with volume still held open | 32.322 s |
+| Unmounted again before restart | 35.821 s |
+
+The unmounted control also improved considerably by the last run, so this
+sequence does not isolate the 3.5-second difference between the final two runs
+from normal run-to-run variation. The Settings launch attempts yielded no valid
+cold timings. The temporary mount was removed after the comparison.
+
+On the same VPS, the loop setup phase was timed separately with four fresh
+16 MiB backing files. The previous two-container setup took 4.756 and 3.976
+seconds. Attaching the image and enabling direct I/O in the same helper
+container took 1.835 and 1.917 seconds. All four devices reported direct I/O
+enabled before being detached. This measures new loop attachments only.
+
 ## Files
 
 - `redroid_identity.py` — the builder (list / preview / build / run)

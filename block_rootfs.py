@@ -111,23 +111,34 @@ def _attach_loop(cache_dir, image_path, requested=None):
         _enable_loop_direct_io(cache_dir, attached)
         return attached
 
-    container_image_path = "/redroid-rootfs-cache/" + os.path.basename(image_path)
-    if requested:
-        shell = (f"losetup {requested} {container_image_path}"
-                 f" && echo {requested}")
-    else:
-        shell = ("device=$(losetup -f) || exit $?; "
-                 f"losetup \"$device\" {container_image_path} "
-                 "|| exit $?; echo \"$device\"")
+    helper = _build_loop_dio_helper(cache_dir)
+    container_cache = "/redroid-rootfs-cache/"
+    shell = """
+set -eu
+device=$1
+if [ -z "$device" ]; then
+    device=$(losetup -f)
+fi
+losetup "$device" "$2"
+if ! "$3" "$device"; then
+    losetup -d "$device"
+    exit 1
+fi
+printf '%s\n' "$device"
+"""
     result = _run([
         "docker", "run", "--rm", "--privileged",
-        "-v", f"{cache_dir}:/redroid-rootfs-cache",
+        "-v", f"{cache_dir}:{container_cache}",
         "--entrypoint", "/bin/sh", PREP_IMAGE, "-c", shell,
+        "redroid-attach", requested or "",
+        container_cache + os.path.basename(image_path),
+        container_cache + os.path.basename(helper),
     ], capture=True)
     device = result.splitlines()[-1].strip() if result else ""
     if not device.startswith("/dev/loop"):
         raise RuntimeError(f"could not attach ext4 root image to a loop device: {result}")
-    _enable_loop_direct_io(cache_dir, device)
+    if not _loop_direct_io_enabled(device):
+        raise RuntimeError(f"direct I/O was not enabled on {device}")
     return device
 
 
