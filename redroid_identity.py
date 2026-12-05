@@ -532,7 +532,9 @@ CAMERA_ASSETS = {
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 def patch_gl(path, gpu, p):
     """Patch SwiftShader Vulkan names and property IDs without changing ELF layout."""
-    b = open(path, "rb").read(); string_hits = 0
+    with open(path, "rb") as source:
+        b = source.read()
+    string_hits = 0
     for old in (b"SwiftShader Device", b"SwiftShader driver", b"Swiftshader Pastel"):
         hits = b.count(old)
         if hits:
@@ -553,7 +555,8 @@ def patch_gl(path, gpu, p):
         new = struct.pack("<III", ids[0], ids[1], 1)
         b = b.replace(old, new)
 
-    open(path, "wb").write(b)
+    with open(path, "wb") as target:
+        target.write(b)
     return string_hits, id_hits, ids
 
 def cmd_build(a):
@@ -590,8 +593,9 @@ def _build_image(a, p, propmap, base, ctx):
         txt = apply_keys(propmap[path], identity_keys(path, part, p))
         if path == "system/build.prop":
             txt = apply_keys(txt, hardening_keys())
-            if a.gl_spoof:
-                txt = apply_keys(txt, {"ro.opengles.version": str(p.get("opengles_version", 196610))})
+            gles_version = p.get("opengles_version")
+            if a.gl_spoof and gles_version is not None:
+                txt = apply_keys(txt, {"ro.opengles.version": str(gles_version)})
         if path == "vendor/build.prop" and extra_vendor:
             txt = apply_keys(txt, extra_vendor)
         if a.abi_spoof and not a.abi_decouple:
@@ -703,7 +707,7 @@ def _build_image(a, p, propmap, base, ctx):
             for lib in (f"vendor/lib64/hw/hwcomposer.{hw}.so", f"vendor/lib/hw/hwcomposer.{hw}.so"):
                 pth = os.path.join(ctx, lib)
                 if os.path.exists(pth): print(f"    ~ /{lib} (disp-rename, {patch_disp_token(pth)} hit)")
-    # GL-spoof layer: rename the SwiftShader Vulkan device -> the real GPU (GL_RENDERER)
+    # Patch Vulkan's identity. ANGLE can incorporate it into its separate GLES strings.
     if a.gl_spoof:
         gpu = gpu_name(p)
         cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
@@ -712,7 +716,9 @@ def _build_image(a, p, propmap, base, ctx):
                 data, mode = cp_bytes(cid, f)
                 if data is None: continue
                 dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
-                open(dst,"wb").write(data); os.chmod(dst, mode)
+                with open(dst, "wb") as target:
+                    target.write(data)
+                os.chmod(dst, mode)
                 strings, ids, vk_ids = patch_gl(dst, gpu, p)
                 df.append(f"COPY {f} /{f}")
                 print(f"    + /{f} (gl-spoof -> {gpu}, {strings} strings, {ids} Vulkan ID records)")

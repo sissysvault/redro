@@ -24,17 +24,27 @@ class ProfileCatalogTest(unittest.TestCase):
             with self.subTest(profile=profile["id"]):
                 sdk = profile["sdk"]
                 build = ["redroid_identity.py", "build", str(index), "--from", str(CATALOG),
-                         "--no-arch-spoof", "--camera-spoof", "--health"]
+                         "--no-arch-spoof", "--camera-spoof", "--health", "--gl-spoof"]
                 if sdk == "32":
                     build += ["--base", "test/android:12l"]
-                props = {"system/build.prop": f"ro.build.version.sdk={sdk}\n"}
+                props = {"system/build.prop": f"ro.build.version.sdk={sdk}\nro.opengles.version=196609\n"}
+                vendor_file = b"SwiftShader Device" + struct.pack("<III", 0x1AE0, 0xC0DE, 4)
+
+                def docker_build(args, **_kwargs):
+                    if args[1] == "build":
+                        build_prop = Path(args[-1], "system/build.prop").read_text()
+                        expected_version = profile.get("opengles_version")
+                        if expected_version is None:
+                            expected_version = 196609
+                        self.assertIn(f"ro.opengles.version={expected_version}", build_prop.splitlines())
+                    return subprocess.CompletedProcess(args, 0, "test-id", "")
+
                 with (
                     patch("sys.argv", build),
                     patch.object(redro, "extract", return_value=props) as extract,
-                    patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+                    patch.object(redro, "cp_bytes", return_value=(vendor_file, 0o644)),
                     patch.object(redro.abi_framework, "patch_framework_jar") as framework,
-                    patch.object(redro.subprocess, "run",
-                                 return_value=subprocess.CompletedProcess([], 0, "test-id", "")),
+                    patch.object(redro.subprocess, "run", side_effect=docker_build),
                     contextlib.redirect_stdout(io.StringIO()),
                 ):
                     redro.main()
