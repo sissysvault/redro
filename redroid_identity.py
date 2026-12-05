@@ -726,20 +726,18 @@ def cmd_run(a):
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     rootfs_volume = None
     if a.block_rootfs:
-        inspected = subprocess.run(
-            ["docker", "image", "inspect", "--format",
-             "{{json .Config}}", image],
-            text=True, capture_output=True)
-        if inspected.returncode:
-            sys.exit(inspected.stderr.strip() or f"could not inspect {image}")
-        config = json.loads(inspected.stdout)
+        try:
+            image_info = block_rootfs.inspect_image(image)
+        except RuntimeError as e:
+            sys.exit(str(e))
+        config = image_info["Config"]
         if (config.get("Labels") or {}).get("io.redro.block-rootfs") != "true":
             sys.exit(f"{image} was not built with --block-rootfs")
         entrypoint = config.get("Entrypoint")
         if not entrypoint or not entrypoint[0].startswith("/"):
             sys.exit(f"{image} needs an absolute entrypoint for --block-rootfs")
         try:
-            rootfs_volume = block_rootfs.prepare(image)
+            rootfs_volume = block_rootfs.prepare(image, image_info=image_info)
         except Exception as e:
             sys.exit(f"block-rootfs preparation failed: {e}")
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)

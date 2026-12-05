@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 
 
 GIB = 1024 ** 3
@@ -45,22 +44,14 @@ def _build_loop_dio_helper(cache_dir):
     return output
 
 
-def _docker_image_info(image):
-    raw = _run(["docker", "image", "inspect", image], capture=True)
-    info = json.loads(raw)[0]
-    image_id = info["Id"].split(":", 1)[-1]
-    return image_id, int(info.get("Size") or 0)
-
-
-def _volume_exists(name):
-    return subprocess.run(["docker", "volume", "inspect", name],
-                          stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL).returncode == 0
+def inspect_image(image):
+    return json.loads(_run(["docker", "image", "inspect", image], capture=True))[0]
 
 
 def _volume_info(name):
-    raw = _run(["docker", "volume", "inspect", name], capture=True)
-    return json.loads(raw)[0]
+    result = subprocess.run(["docker", "volume", "inspect", name],
+                            text=True, capture_output=True)
+    return json.loads(result.stdout)[0] if result.returncode == 0 else None
 
 
 def _find_loop_device(image_path):
@@ -140,80 +131,77 @@ def _attach_loop(cache_dir, image_path, requested=None):
     return device
 
 
-def _export_image(image, tar_path):
+def _populate_volume(image, volume):
+    """Stream the exported root into ext4 without staging a tar on disk."""
+    script = (
+        "tar -xpf - -C /redroid-rootfs "
+        "&& rm -rf /redroid-rootfs/lost+found "
+        "&& mkdir -p /redroid-rootfs/.redroid-oldroot /redroid-rootfs/etc "
+        "&& touch /redroid-rootfs/etc/resolv.conf"
+    )
     cid = _run(["docker", "create", image], capture=True)
     try:
-        _run(["docker", "export", "--output", tar_path, cid])
+        with subprocess.Popen(["docker", "export", cid], stdout=subprocess.PIPE) as exporter:
+            try:
+                extracted = subprocess.run([
+                    "docker", "run", "--rm", "-i", "--user", "0:0",
+                    "-v", f"{volume}:/redroid-rootfs",
+                    "--entrypoint", "/bin/sh", PREP_IMAGE, "-c", script,
+                ], stdin=exporter.stdout)
+            finally:
+                exporter.stdout.close()
+            exported = exporter.wait()
+        if exported or extracted.returncode:
+            raise RuntimeError(
+                f"rootfs stream failed (export: {exported}, extract: {extracted.returncode})")
     finally:
         subprocess.run(["docker", "rm", "-v", cid], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
 
 
-def _populate_volume(volume, tar_path):
-    script = (
-        "tar -xpf /redroid-rootfs.tar -C /redroid-rootfs "
-        "&& rm -rf /redroid-rootfs/lost+found "
-        "&& mkdir -p /redroid-rootfs/.redroid-oldroot /redroid-rootfs/etc "
-        "&& touch /redroid-rootfs/etc/resolv.conf"
-    )
-    _run([
-        "docker", "run", "--rm", "--user", "0:0",
-        "-v", f"{volume}:/redroid-rootfs",
-        "-v", f"{tar_path}:/redroid-rootfs.tar:ro",
-        "--entrypoint", "/bin/sh", PREP_IMAGE, "-c", script,
-    ])
+def _finish_population(image, volume, metadata, metadata_path):
+    _populate_volume(image, volume)
+    metadata["populated"] = True
+    with open(metadata_path, "w") as f:
+        json.dump(metadata, f, indent=2)
+        f.write("\n")
 
 
-def prepare(image):
+def prepare(image, *, image_info=None):
     """Return a Docker volume containing ``image`` on a loop-backed ext4 FS."""
-    image_id, image_size = _docker_image_info(image)
+    if image_info is None:
+        image_info = inspect_image(image)
+    image_id = image_info["Id"].split(":", 1)[-1]
+    image_size = int(image_info.get("Size") or 0)
+    export_image = f"sha256:{image_id}"
     short_id = image_id[:16]
     cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "redroid", "rootfs")
     os.makedirs(cache_dir, exist_ok=True)
     image_path = os.path.join(cache_dir, short_id + ".ext4")
     metadata_path = os.path.join(cache_dir, short_id + ".json")
     volume = "redroid-rootfs-" + short_id
-    volume_exists = _volume_exists(volume)
-    if subprocess.run(["docker", "image", "inspect", PREP_IMAGE],
-                      stdout=subprocess.DEVNULL,
-                      stderr=subprocess.DEVNULL).returncode:
-        _run(["docker", "pull", PREP_IMAGE])
+    volume_info = _volume_info(volume)
 
-    if volume_exists:
+    if volume_info is not None:
         if not os.path.isfile(image_path) or not os.path.isfile(metadata_path):
             raise RuntimeError(f"rootfs volume {volume} exists without its image metadata")
         metadata = json.load(open(metadata_path))
         if metadata.get("image_id") != image_id:
             raise RuntimeError(f"rootfs metadata does not match image {image}")
-        volume_info = _volume_info(volume)
         labels = volume_info.get("Labels") or {}
         if labels.get("io.redro.rootfs-image-id") != image_id:
             raise RuntimeError(f"rootfs volume {volume} does not match image {image}")
-        loop_device = _attach_loop(cache_dir, image_path,
-                                   metadata.get("loop_device"))
+        _attach_loop(cache_dir, image_path, metadata.get("loop_device"))
         if not metadata.get("populated"):
-            tar_path = os.path.join(cache_dir, short_id + ".tar")
-            try:
-                _export_image(image, tar_path)
-                _populate_volume(volume, tar_path)
-            finally:
-                try:
-                    os.unlink(tar_path)
-                except FileNotFoundError:
-                    pass
-            metadata["populated"] = True
-            with open(metadata_path, "w") as f:
-                json.dump(metadata, f, indent=2)
-                f.write("\n")
+            _finish_population(export_image, volume, metadata, metadata_path)
         return volume
 
     mkfs = shutil.which("mkfs.ext4")
     if not mkfs:
         raise RuntimeError("--block-rootfs requires mkfs.ext4")
-    export_bytes = max(image_size, GIB)
     available = shutil.disk_usage(cache_dir).free
-    if available < export_bytes * 2 + GIB:
-        raise RuntimeError("not enough free space to export the image and prepare its ext4 root")
+    if available < max(image_size, GIB) + GIB:
+        raise RuntimeError("not enough free space to prepare the ext4 root")
 
     # Leave headroom for first-boot generated files while keeping the disk image
     # sparse until Docker populates it.
@@ -232,20 +220,5 @@ def prepare(image):
           "--opt", "type=ext4", "--opt", f"device={loop_device}",
           "--label", f"io.redro.rootfs-image-id={image_id}", volume], capture=True)
 
-    fd, tar_path = tempfile.mkstemp(prefix="redroid-rootfs-", suffix=".tar",
-                                    dir=cache_dir)
-    os.close(fd)
-    try:
-        _export_image(image, tar_path)
-        _populate_volume(volume, tar_path)
-    finally:
-        try:
-            os.unlink(tar_path)
-        except FileNotFoundError:
-            pass
-
-    metadata["populated"] = True
-    with open(metadata_path, "w") as f:
-        json.dump(metadata, f, indent=2)
-        f.write("\n")
+    _finish_population(export_image, volume, metadata, metadata_path)
     return volume
