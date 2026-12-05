@@ -142,6 +142,12 @@ the sensors / battery / GPS / NFC / lights hardware services.
 The remaining work is making every surface read as a real phone while keeping the
 same x86 container and avoiding special hardware:
 
+- [x] **Catalog build and launch** — select the base by profile SDK, pass the
+  profile's display geometry and renderer FPS at launch, and forward its refresh
+  rate and camera IDs to the framework patcher. The CLI regression test covers
+  every catalog profile with Docker mocked.
+- [ ] **Catalog runtime verification** — boot a matching base for each catalog
+  SDK and check display and camera values from an Android app process.
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
   and any camera through `--camera-spoof`.
 - [ ] **Camera IDs** — `--camera-spoof` supplies `0` and `1` for every profile by
