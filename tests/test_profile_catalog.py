@@ -2,11 +2,14 @@ import argparse
 import contextlib
 import io
 from pathlib import Path
+import struct
 import subprocess
 import unittest
 from unittest.mock import patch
 
 import redroid_identity as redro
+from arch_spoof import files as architecture_files, load_socs
+from health_profile import patch_health_capacity
 
 
 CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
@@ -21,7 +24,7 @@ class ProfileCatalogTest(unittest.TestCase):
             with self.subTest(profile=profile["id"]):
                 sdk = profile["sdk"]
                 build = ["redroid_identity.py", "build", str(index), "--from", str(CATALOG),
-                         "--no-arch-spoof", "--camera-spoof"]
+                         "--no-arch-spoof", "--camera-spoof", "--health"]
                 if sdk == "32":
                     build += ["--base", "test/android:12l"]
                 props = {"system/build.prop": f"ro.build.version.sdk={sdk}\n"}
@@ -81,6 +84,34 @@ class ProfileCatalogTest(unittest.TestCase):
         imported = redro._from_mfp(source)
         for key in ("refresh_hz", "supported_refresh_hz", "render_fps"):
             self.assertEqual(imported[key], profile[key])
+
+    def test_battery_profile_values_reach_health_hal_and_power_supply(self):
+        profile = redro.load_pool(CATALOG)[0]
+        profile["battery_mah"] = 4_355
+        path = Path(redro.ASSETS_DIR, "health/android.hardware.health-service.example")
+        original = path.read_bytes()
+        patched = patch_health_capacity(original, profile["battery_mah"])
+        self.assertEqual(len(patched), len(original))
+        self.assertNotIn(struct.pack("<I", 1_900_000), patched)
+        self.assertEqual(patched.count(struct.pack("<I", 3_701_750)), 2)
+        self.assertEqual(patched.count(struct.pack("<I", 4_355_000)), 2)
+        self.assertIn(bytes.fromhex("c7 47 60") + struct.pack("<I", 4_355_000)
+                      + bytes.fromhex("e9 91 c0 00 00"), patched)
+        with self.assertRaisesRegex(ValueError, "bundled health HAL"):
+            patch_health_capacity(patched, 5_000)
+
+        script, _ = architecture_files(profile, load_socs(redro.SOCS))["system/bin/archspoof.sh"]
+        for setting in ("capacity 85", "charge_full 4355000", "charge_full_design 4355000",
+                        "charge_counter 3701750"):
+            self.assertIn(f'"{setting}"', script)
+        self.assertNotIn("@", script)
+
+    def test_battery_capacity_rejects_out_of_range_or_fractional_values(self):
+        profile = redro.load_pool(CATALOG)[0]
+        for invalid in (True, 0, 100, 5000.5, "5000", 100_000):
+            with self.subTest(battery_mah=invalid):
+                with self.assertRaisesRegex(SystemExit, "profile battery_mah"):
+                    redro.validate(dict(profile, battery_mah=invalid))
 
     def test_android_12l_requires_explicit_base(self):
         profile = next(p for p in redro.load_pool(CATALOG) if p["sdk"] == "32")

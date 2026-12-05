@@ -10,13 +10,15 @@ optional bionic patch handles app-process uname(); this module installs it befor
 zygote starts and supplies the /proc file surface.
 """
 import json, os
+from health_profile import BATTERY_LEVEL, charge_values
 
 ARMV8_FEATURES = ("fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp "
                   "cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 "
                   "asimdfhm dit uscat ilrcpc flagm ssbs sb paca pacg dcpodp flagm2 frint")
 
 def load_socs(path):
-    return json.load(open(path))
+    with open(path) as source:
+        return json.load(source)
 
 def gen_cpuinfo(profile, socs):
     soc = socs.get(profile.get("chipset") or profile.get("platform") or "", socs["_default"])
@@ -144,9 +146,9 @@ $MB sed '/overlay/d' /proc/filesystems > /dev/as_filesystems 2>/dev/null && \
 # (see --health); this sysfs tree covers direct-reading code paths.
 BD=/dev/pwrsupply
 $MB mkdir -p $BD/battery $BD/ac $BD/usb 2>/dev/null
-for kv in "present 1" "status Charging" "capacity 87" "health Good" "technology Li-ion" \\
-          "voltage_now 4012000" "current_now -356000" "temp 283" "charge_counter 3200000" \\
-          "charge_full 4500000" "charge_full_design 4575000" "cycle_count 42" \\
+for kv in "present 1" "status Charging" "capacity {level}" "health Good" "technology Li-ion" \\
+          "voltage_now 4012000" "current_now -356000" "temp 283" "charge_counter {counter}" \\
+          "charge_full {full}" "charge_full_design {design}" "cycle_count 42" \\
           "capacity_level Normal" "type Battery" "scope Device"; do
     set -- $kv; echo "$2" > $BD/battery/$1 2>/dev/null
 done
@@ -170,8 +172,14 @@ def files(profile, socs, proc_spoof=True, uname_spoof=False):
             "system/etc/archspoof/input_devices": (gen_input_devices(profile), 0o644),
         })
     if proc_spoof or uname_spoof:
-        script = SCRIPT
-        if not proc_spoof:
+        if proc_spoof:
+            capacity = profile.get("battery_mah")
+            if capacity is None:
+                script = SCRIPT.format(level=87, counter=3_200_000, full=4_500_000, design=4_575_000)
+            else:
+                full, counter = charge_values(capacity)
+                script = SCRIPT.format(level=BATTERY_LEVEL, counter=counter, full=full, design=full)
+        else:
             script = """#!/system/bin/sh
 MB=/system/bin/toybox
 $MB mount --make-rshared / 2>/dev/null

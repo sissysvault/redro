@@ -97,7 +97,7 @@ image with `--base`. The same option lets you select your own base for any SDK.
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
 | **GL** (`--gl-spoof`) | device GPU name and Vulkan vendor/device IDs, plus Android's GLES 3.2 feature version | byte patch of `vulkan.pastel.so` + `ro.opengles.version` |
 | **Sensors** (`--sensors`) | Profile-specific Pixel sensor set (5 on Pixel 6, 7 on Pixel 7/7 Pro), chip/vendor names, and live-varying samples | AOSP AIDL sensors HAL with profile-time ELF patching |
-| **Battery** (`--health`) | a real battery via BatteryManager (level / temp / Li-ion) | AOSP health HAL |
+| **Battery** (`--health`) | Battery state through BatteryManager, with design capacity, full charge, and charge counter derived from the profile's optional `battery_mah` | Bundled Cuttlefish health HAL |
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
@@ -149,6 +149,12 @@ same x86 container and avoiding special hardware:
 - [x] **Profile refresh mode lists** — accept a per-profile list for the default
   display's Java APIs. The generated methods assemble at all six catalog SDK
   levels and passed an Android 13 runtime test with simulated display modes.
+- [x] **Profile battery capacity** — use `battery_mah` for design capacity
+  and full charge, and calculate the charge counter at the simulated 85% level.
+  The bundled health service and simulated power-supply files use the same
+  charge values. Verified both on an Android 13 guest with a 5,000 mAh profile.
+- [ ] **Battery calibration** — verify battery values against measurements from
+  physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,

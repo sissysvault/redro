@@ -27,6 +27,7 @@ import arch_spoof
 import abi_framework
 import uname_spoof
 import gms_checkin
+import health_profile
 import sensor_metadata
 import block_rootfs
 from camera_profile import camera_ids_for_profile
@@ -141,6 +142,9 @@ def validate(p):
     missing = [k for k in REQUIRED if not p.get(k)]
     if missing:
         sys.exit(f"profile {p.get('id')} missing/empty: {missing}")
+    capacity = p.get("battery_mah")
+    if capacity is not None and (type(capacity) is not int or not 101 <= capacity <= 99_999):
+        sys.exit("profile battery_mah must be an integer between 101 and 99999")
     for field in ("refresh_hz", "render_fps"):
         rate = p.get(field)
         if rate is not None and (type(rate) is not int or not 1 <= rate <= 240):
@@ -741,6 +745,11 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    ~ sensor metadata: {', '.join(changed)}")
                 else:
                     print("    ! generic sensor metadata retained; profile may set sensor_metadata")
+            if label == "health" and p.get("battery_mah") is not None:
+                try:
+                    data = health_profile.patch_health_capacity(data, p["battery_mah"])
+                except ValueError as e:
+                    sys.exit(f"Battery capacity patch failed: {e}")
             with open(dst, "wb") as target:
                 target.write(data)
             os.chmod(dst, mode)
