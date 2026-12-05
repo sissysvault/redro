@@ -144,6 +144,38 @@ same x86 container and avoiding special hardware:
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the
   Android ID appears; the base image must include GMS and reach a validated network.
 
+## Startup benchmarks
+
+Run each phase separately on the Docker host with Python 3:
+
+```sh
+python3 -m benchmarks.startup prepare redroid-id:p7-ext4
+python3 -m benchmarks.startup boot pixel7-ext4 --timeout 180
+python3 -m benchmarks.startup launch pixel7-ext4 package.name/package.name.LauncherActivity --runs 5
+```
+
+Use an image without a prepared ext4 volume for first-run measurements. Reuse the
+same image for cached preparation measurements. Boot timing starts a stopped
+container and measures through `sys.boot_completed=1`. Launch timing requires a
+booted guest with the display awake and unlocked. It force-stops the selected app
+before each run and records Android's `TotalTime` only when Android reports a
+successful cold launch. Keep the image, profile, app build, and host load
+comparable when repeating measurements.
+
+One comparison on a 4-vCPU VPS used two copies of the same Android 13 Pixel 7
+image with fresh ext4 volumes:
+
+| Ext4 preparation | Wall time |
+|---|---:|
+| Export to temporary tar, then extract | 92.311 s |
+| Stream the export into the ext4 volume | 82.704 s |
+
+The next container launch from the prepared volume took about 2 seconds to return
+from Docker. Android had reached PackageManager, with the expected display and
+camera features, but had not reported boot completion within the observation
+window. These measurements establish a preparation improvement on that run.
+An Android boot or app launch speedup has not been measured yet.
+
 ## Files
 
 - `redroid_identity.py` — the builder (list / preview / build / run)
