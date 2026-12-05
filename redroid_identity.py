@@ -726,12 +726,18 @@ def cmd_run(a):
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     rootfs_volume = None
     if a.block_rootfs:
-        label = subprocess.run(
+        inspected = subprocess.run(
             ["docker", "image", "inspect", "--format",
-             '{{index .Config.Labels "io.redro.block-rootfs"}}', image],
+             "{{json .Config}}", image],
             text=True, capture_output=True)
-        if label.returncode or label.stdout.strip() != "true":
+        if inspected.returncode:
+            sys.exit(inspected.stderr.strip() or f"could not inspect {image}")
+        config = json.loads(inspected.stdout)
+        if (config.get("Labels") or {}).get("io.redro.block-rootfs") != "true":
             sys.exit(f"{image} was not built with --block-rootfs")
+        entrypoint = config.get("Entrypoint")
+        if not entrypoint or not entrypoint[0].startswith("/"):
+            sys.exit(f"{image} needs an absolute entrypoint for --block-rootfs")
         try:
             rootfs_volume = block_rootfs.prepare(image)
         except Exception as e:
@@ -755,12 +761,14 @@ def cmd_run(a):
                 "-v", f"{rootfs_volume}:/redroid-rootfs"]
     cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image]
     if a.block_rootfs:
-        cmd += ["/redroid-rootfs", "/init", "qemu=1"] + args
+        cmd += ["/redroid-rootfs"] + entrypoint + args
     else:
         cmd += args
     print("[*]", " ".join(cmd))
     r = subprocess.run(cmd, text=True, capture_output=True)
-    print(r.stdout.strip() or r.stderr.strip())
+    if r.returncode:
+        sys.exit(r.stderr.strip() or r.stdout.strip() or "docker run failed")
+    print(r.stdout.strip())
 
 def main():
     ap = argparse.ArgumentParser()
