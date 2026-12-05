@@ -109,12 +109,14 @@ def _from_mfp(e):
 
 def load_pool(from_file):
     if from_file:
-        data = json.load(open(from_file))
+        with open(from_file) as source:
+            data = json.load(source)
         return [_from_mfp(e) for e in data]
     pool = []
     for f in sorted(os.listdir(PROFILE_DIR)):
         if f.endswith(".json"):
-            pool.append(json.load(open(os.path.join(PROFILE_DIR, f))))
+            with open(os.path.join(PROFILE_DIR, f)) as source:
+                pool.append(json.load(source))
     return pool
 
 def select(pool, a):
@@ -588,7 +590,9 @@ def _build_image(a, p, propmap, base, ctx):
             txt = apply_keys(txt, {"ro.unamespoof.enabled": "1"})
         txt = scrub_tokens(txt, base, p)
         dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
-        open(dst,"w").write(txt); os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
+        with open(dst, "w") as target:
+            target.write(txt)
+        os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
         copied.append(path); print(f"    + /{path}")
     # /proc and native uname layers share the early-boot architecture service.
     if not a.no_arch_spoof or a.uname_spoof:
@@ -717,7 +721,8 @@ def _build_image(a, p, propmap, base, ctx):
             if not os.path.exists(src):
                 print(f"    ! missing asset {asset} -- skipping {label} layer"); break
             dst = os.path.join(ctx, dest); os.makedirs(os.path.dirname(dst), exist_ok=True)
-            data = open(src, "rb").read()
+            with open(src, "rb") as source:
+                data = source.read()
             if label == "sensors" and asset.endswith("sensors-service.example"):
                 try:
                     data, changed = sensor_metadata.patch_sensor_metadata(data, p)
@@ -727,7 +732,9 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    ~ sensor metadata: {', '.join(changed)}")
                 else:
                     print("    ! generic sensor metadata retained; profile may set sensor_metadata")
-            open(dst, "wb").write(data); os.chmod(dst, mode)
+            with open(dst, "wb") as target:
+                target.write(data)
+            os.chmod(dst, mode)
             df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} ({label}, {mode:o})")
     if a.gms_checkin:
         for path, (content, mode) in gms_checkin.files().items():
@@ -756,7 +763,8 @@ def _build_image(a, p, propmap, base, ctx):
         df.append('LABEL io.redro.block-rootfs="true"')
         print("    + /system/bin/redroid-rootfs-pivot (static ext4 root switch)")
         print(f"    + /{rc_dest} (ext4 framebuffer permissions)")
-    open(os.path.join(ctx,"Dockerfile"),"w").write("\n".join(df)+"\n")
+    with open(os.path.join(ctx, "Dockerfile"), "w") as target:
+        target.write("\n".join(df) + "\n")
     tag = a.tag or f"redroid-id:{p['id']}"
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
     # report residual non-identity leaks the image build CANNOT fix (HAL/display)
