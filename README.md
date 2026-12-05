@@ -176,6 +176,11 @@ camera features, but had not reported boot completion within the observation
 window. These measurements establish a preparation improvement on that run.
 An Android boot or app launch speedup has not been measured yet.
 
+A runner check on the existing Pixel 7 guest used Reddit 2026.42.0. Three launch
+commands returned in 7.944, 3.671, and 3.584 seconds. Android reported
+`LaunchState: UNKNOWN` and supplied no `TotalTime` for those attempts, so the
+runner recorded all three cold launch samples as missing.
+
 ## Files
 
 - `redroid_identity.py` — the builder (list / preview / build / run)
