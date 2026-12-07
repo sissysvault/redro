@@ -2,6 +2,7 @@
 
 import lzma
 import math
+import re
 import struct
 
 
@@ -23,6 +24,13 @@ PF_R_X = 5
 ELF64_PHDR = struct.Struct("<IIQQQQQQ")
 ELF64_SHDR = struct.Struct("<IIQQQQIIQQ")
 ELF64_SYM = struct.Struct("<IBBHQQ")
+CHARACTERISTICS = struct.Struct("<fffi")
+_CHARACTERISTIC_KEYS = ("max_range", "resolution", "power_ma", "min_delay_us", "max_delay_us")
+# Each constructor loads max range, resolution, power, and minimum delay
+# together, then stores maximum delay as a separate immediate.
+_CHARACTERISTIC_STORE = re.compile(
+    rb"\x0f\x28\x05(.{4})\x48\x8d\xbb\x90\x00\x00\x00\x48\x89\xee"
+    rb"\x0f\x11\x43\x78\xc7\x83\xa8\x00\x00\x00(.{4})", re.DOTALL)
 
 
 def _align(value, alignment):
@@ -209,14 +217,75 @@ def _profile_metadata(profile, key):
         raise ValueError(f"sensor_metadata.{key}.variation_bits must be an integer or {expected}-item array")
     if any(isinstance(bits, bool) or not isinstance(bits, int) or bits < 8 or bits > 23 for bits in variations):
         raise ValueError(f"sensor_metadata.{key}.variation_bits must be between 8 and 23")
-    return name, vendor, parsed_values, variations
+    characteristics = {}
+    for field in _CHARACTERISTIC_KEYS:
+        if field not in entry:
+            continue
+        value = entry[field]
+        path = f"sensor_metadata.{key}.{field}"
+        if field.endswith("_delay_us"):
+            if type(value) is not int or not 0 <= value <= 2**31 - 1:
+                raise ValueError(f"{path} must be a nonnegative signed 32-bit integer")
+        else:
+            if type(value) not in (int, float) or not 0 <= value <= 3.4028234663852886e38:
+                raise ValueError(f"{path} must be a nonnegative finite float32 value")
+            value = struct.unpack("<f", struct.pack("<f", value))[0]
+            if field != "power_ma" and value == 0:
+                raise ValueError(f"{path} must be greater than zero")
+        characteristics[field] = value
+    return name, vendor, parsed_values, variations, characteristics
+
+
+def _characteristic_override(data, segments, symbols, key, settings):
+    cls = SENSOR_SPECS[key][1]
+    _, start, size = _one_symbol(symbols, lambda name: f"{cls}C2E" in name, f"{key} constructor")
+    offset = _va_to_offset(segments, start, size)
+    stores = list(_CHARACTERISTIC_STORE.finditer(data, offset, offset + size))
+    if len(stores) != 1:
+        raise ValueError(f"unexpected numeric sensor HAL layout for {key}")
+    match = stores[0]
+    instruction_va = start + match.start() - offset
+    current_va = instruction_va + 7 + struct.unpack("<i", match[1])[0]
+    values = CHARACTERISTICS.unpack_from(data, _va_to_offset(segments, current_va, CHARACTERISTICS.size))
+    defaults = values + (struct.unpack("<i", match[2])[0],)
+    merged = [settings.get(field, value) for field, value in zip(_CHARACTERISTIC_KEYS, defaults)]
+    if merged[3] > merged[4]:
+        raise ValueError(f"sensor_metadata.{key}.min_delay_us cannot exceed max_delay_us")
+    struct.pack_into("<i", data, match.start(2), merged[4])
+    return (instruction_va, match.start()), CHARACTERISTICS.pack(*merged[:4])
+
+
+def _install_zero_delay_floor(data, segments, symbols, payload, load_va):
+    # Sensor::batch clamps to the advertised delays, and the HAL's run loop
+    # otherwise repeatedly emits without waiting for a zero sampling period.
+    _, start, size = _one_symbol(symbols, lambda name: "6Sensor5batchEl" in name, "Sensor::batch")
+    offset = _va_to_offset(segments, start, size)
+    tail = bytes.fromhex("48 39 47 10 75 01 c3 48 89 47 10")
+    site = data.find(tail, offset, offset + size)
+    if site < 0 or data.find(tail, site + 1, offset + size) >= 0:
+        raise ValueError("unexpected sensor HAL sampling period layout")
+    site_va = start + site - offset
+    stub_va = load_va + len(payload)
+    stub = (
+        b"\x48\x85\xc0"  # test rax, rax
+        + b"\xb9" + struct.pack("<I", 1_000_000)  # mov ecx, 1 ms in nanoseconds
+        + b"\x48\x0f\x4e\xc1"  # cmovle rax, rcx
+        + b"\x48\x39\x47\x10"  # cmp [rdi+0x10], rax
+        + b"\x74\x05\xe9"  # je to ret, otherwise jump to the original period store
+    )
+    return_to_store = site_va + 7 - (stub_va + len(stub) + 4)
+    payload.extend(stub + struct.pack("<i", return_to_store) + b"\xc3")
+    data[site:site + 7] = b"\xe9" + struct.pack("<i", stub_va - (site_va + 5)) + b"\x90\x90"
 
 
 def _emit_varying_float(value, variation_bits, payload_offset):
     raw = struct.unpack("<I", struct.pack("<f", value))[0]
     exponent = raw & 0x7F800000
-    if exponent in (0, 0x7F800000):
-        raise ValueError("sensor sample values must be finite, normalized float32 values")
+    if exponent == 0x7F800000:
+        raise ValueError("sensor sample values must be finite float32 values")
+    if exponent == 0:
+        # Keep zero and subnormal values exact instead of adding mantissa noise.
+        return b"\xc7\x46" + bytes((payload_offset,)) + struct.pack("<I", raw)
     variation_mask = (1 << variation_bits) - 1
     stable_bits = raw & ~variation_mask
     return (
@@ -285,7 +354,7 @@ def _patch_disabled_sensors(data, segments, symbols, disabled):
 
 
 def patch_sensor_metadata(data, profile):
-    """Patch per-sensor strings, remove absent sensors, and vary live samples.
+    """Patch sensor characteristics and strings, selection, and live samples.
 
     The target is the stripped x86_64 AOSP example sensors AIDL HAL shipped in
     ``assets/sensors``. Its .gnu_debugdata symbols and known ELF layout are used
@@ -336,14 +405,19 @@ def patch_sensor_metadata(data, profile):
     metadata = {}
     for key in SENSOR_SPECS:
         metadata[key] = _profile_metadata(profile, key)
-        name, vendor, _, _ = metadata[key]
+        name, vendor, _, _, _ = metadata[key]
         add_string(name)
         add_string(vendor)
-    code_offset = _align(len(payload), 16)
-    payload.extend(b"\0" * (code_offset - len(payload)))
+    payload.extend(b"\0" * (_align(len(payload), 16) - len(payload)))
+    numeric_sites = {}
+    for key, (_, _, _, _, characteristics) in metadata.items():
+        if characteristics:
+            site, packed = _characteristic_override(data, segments, symbols, key, characteristics)
+            numeric_sites[site] = len(payload)
+            payload.extend(packed)
     stub_offsets = {}
     for key in SENSOR_SPECS:
-        _, _, values, variations = metadata[key]
+        _, _, values, variations, _ = metadata[key]
         stub_offsets[key] = len(payload)
         payload.extend(_emit_sample_stub(key, values, variations))
         payload.extend(b"\0" * (_align(len(payload), 16) - len(payload)))
@@ -353,17 +427,20 @@ def patch_sensor_metadata(data, profile):
     load_offset = _align(len(data), 0x1000)
     if load_offset & 0xFFF != load_va & 0xFFF:
         raise ValueError("new sensor HAL segment alignment mismatch")
+    if any(entry[4].get("min_delay_us") == 0 for entry in metadata.values()):
+        _install_zero_delay_floor(data, segments, symbols, payload, load_va)
 
-    for key, entry in metadata.items():
-        name, vendor, _, _ = entry
+    references = dict(numeric_sites)
+    for key, (name, vendor, _, _, _) in metadata.items():
         name_offset = string_addresses[name.encode("ascii") + b"\0"]
         vendor_offset = string_addresses[vendor.encode("ascii") + b"\0"]
-        for site, target_offset in ((name_sites[key], name_offset), (paired_vendor_sites[key], vendor_offset)):
-            instruction_va, instruction_offset = site
-            displacement = load_va + target_offset - (instruction_va + 7)
-            if not -(1 << 31) <= displacement < (1 << 31):
-                raise ValueError("sensor metadata is outside RIP-relative range")
-            struct.pack_into("<i", data, instruction_offset + 3, displacement)
+        references[name_sites[key]] = name_offset
+        references[paired_vendor_sites[key]] = vendor_offset
+    for (instruction_va, instruction_offset), target_offset in references.items():
+        displacement = load_va + target_offset - (instruction_va + 7)
+        if not -(1 << 31) <= displacement < (1 << 31):
+            raise ValueError("sensor metadata is outside RIP-relative range")
+        struct.pack_into("<i", data, instruction_offset + 3, displacement)
 
     for key, (_, _, _, _) in SENSOR_SPECS.items():
         method = _one_symbol(
@@ -393,6 +470,7 @@ def patch_sensor_metadata(data, profile):
     data[phdr_offset:phdr_offset + phentsize] = new_phdr
 
     changes = [f"{key}={entry[0]} / {entry[1]}" for key, entry in metadata.items()]
+    changes.extend(f"{key} characteristics" for key, entry in metadata.items() if entry[4])
     changes.extend(disabled_changes)
     changes.append("time-varying samples enabled for 9 callbacks")
     return bytes(data), changes

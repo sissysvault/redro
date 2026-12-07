@@ -11,6 +11,7 @@ from unittest.mock import patch
 import redroid_identity as redro
 import gles_profile
 from memory_profile import ram_mib
+import sensor_metadata
 from arch_spoof import files as architecture_files, load_socs
 from health_profile import patch_health_capacity
 
@@ -147,6 +148,42 @@ class ProfileCatalogTest(unittest.TestCase):
             with self.subTest(ram_mb=invalid):
                 with self.assertRaisesRegex(SystemExit, "profile ram_mb"):
                     redro.validate(dict(profile, ram_mb=invalid))
+
+    def test_sensor_characteristics_are_loaded_by_the_correct_constructor(self):
+        asset = Path(redro.ASSETS_DIR, "sensors/android.hardware.sensors-service.example")
+        original = asset.read_bytes()
+        profile = {"sensor_metadata": {"light": {
+            "max_range": 12345.5, "resolution": 0.25, "power_ma": 0.125,
+            "min_delay_us": 0, "max_delay_us": 987654,
+        }}}
+        patched, _ = sensor_metadata.patch_sensor_metadata(original, profile)
+        _, _, segments = sensor_metadata._program_headers(patched)
+        symbols = sensor_metadata._embedded_symbols(original)
+        for key in ("light", "proximity"):
+            cls = sensor_metadata.SENSOR_SPECS[key][1]
+            _, start, size = next(entry for entry in symbols if f"{cls}C2E" in entry[0])
+            offset = sensor_metadata._va_to_offset(segments, start, size)
+
+            def characteristics(data):
+                match = sensor_metadata._CHARACTERISTIC_STORE.search(data, offset, offset + size)
+                target = start + match.start() - offset + 7 + struct.unpack("<i", match[1])[0]
+                data_offset = sensor_metadata._va_to_offset(segments, target, 16)
+                return struct.unpack_from("<fffi", data, data_offset) + struct.unpack("<i", match[2])
+
+            if key == "light":
+                self.assertEqual(characteristics(patched), (12345.5, 0.25, 0.125, 0, 987654))
+            else:
+                self.assertEqual(characteristics(patched), characteristics(original))
+
+    def test_sensor_characteristics_reject_conflicting_delays(self):
+        hal = Path(redro.ASSETS_DIR, "sensors/android.hardware.sensors-service.example").read_bytes()
+        profile = {"sensor_metadata": {"gyroscope": {"min_delay_us": 200, "max_delay_us": 100}}}
+        with self.assertRaisesRegex(ValueError, "min_delay_us cannot exceed max_delay_us"):
+            sensor_metadata.patch_sensor_metadata(hal, profile)
+
+    def test_sensor_sample_supports_an_exact_zero_axis(self):
+        self.assertEqual(sensor_metadata._emit_varying_float(0.0, 23, 8),
+                         bytes.fromhex("c7 46 08 00 00 00 00"))
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)

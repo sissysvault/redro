@@ -110,7 +110,7 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
 | **GL** (`--gl-spoof`) | GPU name and available Vulkan IDs, plus renderer and vendor strings on supported ANGLE builds | byte patches of `vulkan.pastel.so` and known `libGLESv2_angle.so` builds, plus `ro.opengles.version` when supplied |
-| **Sensors** (`--sensors`) | Profile-specific Pixel sensor set (5 on Pixel 6, 7 on Pixel 7/7 Pro), chip/vendor names, and live-varying samples | AOSP AIDL sensors HAL with profile-time ELF patching |
+| **Sensors** (`--sensors`) | Profile-specific sensor selection, characteristics, names, vendors, and samples | AOSP AIDL sensors HAL with profile-time ELF patching |
 | **Battery** (`--health`) | Battery state through BatteryManager, with design capacity, full charge, and charge counter derived from the profile's optional `battery_mah` | Bundled Cuttlefish health HAL |
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
@@ -123,6 +123,12 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 
 The ported HALs are standard AOSP reference implementations extracted from a public
 AOSP image with `lpextract.py` (a small, self-contained `liblp` parser included here).
+
+Under each `sensor_metadata` entry, `max_range` and `resolution` use the Android
+units for that sensor type. `power_ma` is in milliamps, and `min_delay_us` and
+`max_delay_us` are in microseconds. Omitted fields retain the bundled HAL's
+values. A zero configured delay can be reported to apps. The HAL waits at least
+1 ms when its effective sampling period would otherwise be zero.
 
 Profiles can provide `gpu_vendor_id`, `gpu_device_id`, and `opengles_version` for the
 GL layer. The native Pixel 6/7 profiles include their Vulkan IDs; unknown GPU IDs are
@@ -210,6 +216,11 @@ same x86 container and avoiding special hardware:
   retain their original renderer and vendor strings.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
+- [x] **Sensor characteristics** — the Android 13 sensors HAL returned the
+  configured range, resolution, power, and delays in `getSensorsList()`.
+  The unconfigured sensor kept its HAL defaults.
+- [ ] **Sensor calibration** — populate range, resolution, power, and delays
+  from physical-device measurements for the catalog.
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the
   Android ID appears; the base image must include GMS and reach a validated network.
 
