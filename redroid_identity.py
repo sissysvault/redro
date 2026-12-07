@@ -529,6 +529,13 @@ LIGHTS_ASSETS = {
     "lights/lights-default.rc":  ("vendor/etc/init/lights-default.rc", 0o644),
     "lights/lights-default.xml": ("vendor/etc/vintf/manifest/lights-default.xml", 0o644),
 }
+VIBRATOR_ASSETS = {
+    "vibrator/android.hardware.vibrator-service.example":
+        ("vendor/bin/hw/android.hardware.vibrator-service.example", 0o755),
+    "vibrator/vibrator-default.rc": ("vendor/etc/init/vibrator-default.rc", 0o644),
+    "vibrator/android.hardware.vibrator.xml":
+        ("vendor/etc/vintf/manifest/android.hardware.vibrator.xml", 0o644),
+}
 
 # Camera-presence spoof: PackageManager reports rear, front, and any camera.
 # This does not attach a capture device or claim that camera frames work.
@@ -758,6 +765,7 @@ def _build_image(a, p, propmap, base, ctx):
     if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
     if a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
     if a.lights:  hal_sets.append(("lights", LIGHTS_ASSETS))
+    if a.vibrator: hal_sets.append(("vibrator", VIBRATOR_ASSETS))
     if a.camera_spoof: hal_sets.append(("camera", CAMERA_ASSETS))
     for label, assets in hal_sets:
         for asset, (dest, mode) in assets.items():
@@ -911,6 +919,7 @@ def main():
             s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
+            s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
             s.add_argument("--camera-spoof", action="store_true",
                            help="declare camera features and use profile IDs if Camera2 reports none")
             s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")

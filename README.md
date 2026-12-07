@@ -115,6 +115,7 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
+| **Vibrator** (`--vibrator`) | One software vibrator for Android's haptics APIs | Cuttlefish AIDL vibrator service |
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **Data capacity** (`storage_gb`) | Android reports the capacity of the profile's own `/data` filesystem | Sparse ext4 image on a loop-backed Docker volume |
@@ -123,6 +124,9 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 
 The ported HALs are standard AOSP reference implementations extracted from a public
 AOSP image with `lpextract.py` (a small, self-contained `liblp` parser included here).
+`--vibrator` uses the Cuttlefish APEX's x86-64 vendor service and needs a base
+that exposes `android.hardware.vibrator-V2-ndk.so` to vendor executables.
+The original license notice is bundled with the asset.
 
 Under each `sensor_metadata` entry, `max_range` and `resolution` use the Android
 units for that sensor type. `power_ma` is in milliamps, and `min_delay_us` and
@@ -207,6 +211,11 @@ same x86 container and avoiding special hardware:
   audio, and vibrator services. The telephony and fingerprint feature flags
   were absent, and no fingerprint service was registered.
   Functional behavior remains to be checked.
+- [x] **Vibrator HAL enumeration** — `--vibrator` adds the Cuttlefish
+  software service. Its Android 13 Binder manager returned one vibrator
+  on the VPS.
+- [ ] **Vibrator framework verification** — confirm
+  `Vibrator.hasVibrator()` through Android's vibrator manager.
 - [x] **Vulkan identity** — patch the vendor and device fields in
   `vulkan.pastel.so` when the profile's GPU IDs are available.
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real

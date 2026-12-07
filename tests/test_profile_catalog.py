@@ -185,6 +185,30 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertEqual(sensor_metadata._emit_varying_float(0.0, 23, 8),
                          bytes.fromhex("c7 46 08 00 00 00 00"))
 
+    def test_vibrator_flag_stages_service_and_registration(self):
+        args = ["redroid_identity.py", "build", "pixel7_a13",
+                "--no-arch-spoof", "--vibrator"]
+        props = {"system/build.prop": "ro.build.version.sdk=33\n"}
+
+        def run_docker(command, **_kwargs):
+            if command[1] == "build":
+                context = Path(command[-1])
+                for source, (destination, mode) in redro.VIBRATOR_ASSETS.items():
+                    staged = context / destination
+                    self.assertEqual(staged.read_bytes(), Path(redro.ASSETS_DIR, source).read_bytes())
+                    self.assertEqual(staged.stat().st_mode & 0o777, mode)
+            return subprocess.CompletedProcess(command, 0, "test-id", "")
+
+        with (
+            patch("sys.argv", args),
+            patch.object(redro, "extract", return_value=props),
+            patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+            patch.object(redro.abi_framework, "patch_framework_jar"),
+            patch.object(redro.subprocess, "run", side_effect=run_docker),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            redro.main()
+
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
         args = ["redroid_identity.py", "run", profile["id"], "--name", "storage-test"]
