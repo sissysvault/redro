@@ -85,6 +85,13 @@ overhead. Actual writes still consume space on the host. Use `--data` to mount
 an existing data directory, or choose a new guest name to provision a different
 capacity.
 
+Set `"ram_mb": 8192` to report 8 GiB through Android's
+`ActivityManager.getMemoryInfo()`. This field is in MiB and overrides the
+catalog's coarse `device_memory` value. Memory availability and thresholds
+retain their proportions relative to the configured total. Builds with profile
+RAM data need `baksmali` and `smali`. Kernel memory accounting, process limits,
+and `/proc/meminfo` continue to reflect the guest's actual resources.
+
 ## Layers (what each one simulates)
 
 | Layer | Simulates | How |
@@ -111,6 +118,7 @@ capacity.
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **Data capacity** (`storage_gb`) | Android reports the capacity of the profile's own `/data` filesystem | Sparse ext4 image on a loop-backed Docker volume |
+| **App memory** (`ram_mb`) | The profile's memory total and proportional memory state through `ActivityManager` | App-UID framework override |
 | **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
 The ported HALs are standard AOSP reference implementations extracted from a public
@@ -182,8 +190,12 @@ same x86 container and avoiding special hardware:
   exposed no `qemu` or `qemud` property keys in `getprop`.
 - [x] **Profile data capacity** — a guest configured with 128 GB reported about
   125.4 GB through Android's filesystem statistics after ext4 overhead.
-- [ ] **Profile memory** — the same guest reported 8,131,780 kB of RAM from
-  the host. Profile-specific memory reporting remains open.
+- [x] **Profile RAM in Android apps** — the override assembled against the
+  Android 13 framework class. The legacy and modern memory layouts passed
+  Android Runtime fixture checks.
+- [ ] **Kernel memory view** — the reference guest reported 8,131,780 kB
+  through `/proc/meminfo`. Profile RAM currently applies to
+  `ActivityManager.getMemoryInfo()` in apps.
 - [ ] **Phone hardware services** — the reference guest advertised Wi-Fi,
   Bluetooth, and audio output. Android registered phone, Wi-Fi, Bluetooth,
   audio, and vibrator services. The telephony and fingerprint feature flags
@@ -201,8 +213,8 @@ same x86 container and avoiding special hardware:
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the
   Android ID appears; the base image must include GMS and reach a validated network.
 
-Display refresh reporting and camera ID enumeration use `baksmali` and `smali`
-at build time. Redro finds the affected classes in the selected base image's
+Display refresh, camera ID enumeration, and app memory use `baksmali` and
+`smali` at build time. Redro finds the affected classes in the selected base image's
 framework DEX files. Use a base with the same Android SDK as the selected
 profile. Display reporting covers `Display.getRefreshRate()`, the active mode,
 and supported mode queries from application UIDs. The compositor, native frame

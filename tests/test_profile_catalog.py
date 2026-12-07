@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import redroid_identity as redro
 import gles_profile
+from memory_profile import ram_mib
 from arch_spoof import files as architecture_files, load_socs
 from health_profile import patch_health_capacity
 
@@ -59,6 +60,7 @@ class ProfileCatalogTest(unittest.TestCase):
                     "refresh_hz": profile.get("refresh_hz"),
                     "supported_refresh_hz": profile.get("supported_refresh_hz"),
                     "camera_ids": tuple(profile.get("camera_ids") or ["0", "1"]),
+                    "ram_mib": ram_mib(profile),
                 })
 
                 launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG),
@@ -134,6 +136,17 @@ class ProfileCatalogTest(unittest.TestCase):
             self.assertEqual(len(patched), len(data))
             self.assertIn(b"Adreno 750\0Qualcomm\0", patched)
             self.assertIsNone(gles_profile.patch_angle_identity(data, "unsupported"))
+
+    def test_profile_ram_prefers_explicit_mib_to_catalog_memory(self):
+        source = {"name": "test", "device_memory": 8, "ram_mb": 12_288}
+        self.assertEqual(ram_mib(redro._from_mfp(source)), 12_288)
+        self.assertEqual(ram_mib(redro._from_mfp(dict(source, ram_mb=None))), 8_192)
+        self.assertIsNone(ram_mib({"memory": "unknown"}))
+        profile = redro.load_pool(CATALOG)[0]
+        for invalid in (True, 255, 262_145, 8192.5):
+            with self.subTest(ram_mb=invalid):
+                with self.assertRaisesRegex(SystemExit, "profile ram_mb"):
+                    redro.validate(dict(profile, ram_mb=invalid))
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)

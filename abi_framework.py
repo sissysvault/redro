@@ -14,6 +14,7 @@ from pathlib import Path
 
 from camera_profile import CAMERA_MANAGER, patch_camera_manager_smali
 from display_profile import DISPLAY, patch_display_smali
+from memory_profile import ACTIVITY_MANAGER, patch_memory_smali
 
 
 BUILD_FIELDS = (
@@ -160,7 +161,7 @@ def _run(args):
 
 
 def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
-                        supported_refresh_hz=None, camera_ids=None):
+                        supported_refresh_hz=None, camera_ids=None, ram_mib=None):
     """Apply the requested app-facing profile changes in one framework rebuild."""
     jar_path = os.path.abspath(jar_path)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
@@ -181,6 +182,9 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
         if camera_ids:
             pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
                                        partial(patch_camera_manager_smali, camera_ids=camera_ids))
+        if ram_mib is not None:
+            pending[ACTIVITY_MANAGER] = ("android/app/ActivityManager.smali",
+                                         partial(patch_memory_smali, capacity_mib=ram_mib, api=api))
         if pending:
             for name, data in entries.items():
                 if not re.fullmatch(r"classes\d*\.dex", name):

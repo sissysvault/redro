@@ -32,6 +32,7 @@ import health_profile
 import sensor_metadata
 import block_rootfs
 from camera_profile import camera_ids_for_profile
+from memory_profile import ram_mib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
@@ -104,7 +105,7 @@ def _from_mfp(e):
         "opengles_version": e.get("opengles_version"),
     }
     for key in ("sensor_metadata", "sensors_disabled", "refresh_hz", "supported_refresh_hz", "render_fps",
-                "battery_mah", "camera_ids", "storage_gb"):
+                "battery_mah", "camera_ids", "storage_gb", "ram_mb"):
         if key in e:
             p[key] = e[key]
     return p
@@ -149,6 +150,9 @@ def validate(p):
     storage_gb = p.get("storage_gb")
     if storage_gb is not None and (type(storage_gb) is not int or not 1 <= storage_gb <= 4096):
         sys.exit("profile storage_gb must be an integer between 1 and 4096")
+    profile_ram = p.get("ram_mb")
+    if profile_ram is not None and (type(profile_ram) is not int or not 256 <= profile_ram <= 262_144):
+        sys.exit("profile ram_mb must be an integer between 256 and 262144")
     for field in ("refresh_hz", "render_fps"):
         rate = p.get(field)
         if rate is not None and (type(rate) is not int or not 1 <= rate <= 240):
@@ -629,7 +633,8 @@ def _build_image(a, p, propmap, base, ctx):
     architecture = a.abi_decouple or a.uname_spoof
     refresh_hz = p.get("refresh_hz")
     camera_ids = camera_ids_for_profile(p) if a.camera_spoof else None
-    if architecture or refresh_hz is not None or camera_ids:
+    profile_ram = ram_mib(p)
+    if architecture or refresh_hz is not None or camera_ids or profile_ram is not None:
         cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
         try:
             framework, mode = cp_bytes(cid, "system/framework/framework.jar")
@@ -645,7 +650,7 @@ def _build_image(a, p, propmap, base, ctx):
                     dst, api=int(base["sdk"] or p["sdk"]),
                     architecture=architecture, refresh_hz=refresh_hz,
                     supported_refresh_hz=p.get("supported_refresh_hz"),
-                    camera_ids=camera_ids,
+                    camera_ids=camera_ids, ram_mib=profile_ram,
                 )
             except Exception as e:
                 sys.exit(f"App profile framework patch failed: {e}")
