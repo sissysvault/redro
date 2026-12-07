@@ -95,7 +95,7 @@ image with `--base`. The same option lets you select your own base for any SDK.
 | **Display refresh profile** | The default internal display's Java APIs report the profile's active rate and supported modes | `refresh_hz` and optional `supported_refresh_hz` are applied to `framework.jar`; `render_fps` configures the actual composer rate |
 | **Container** | phone-like `/proc/cmdline`, touchscreen in `/proc/bus/input/devices`, clean `/proc/filesystems`, battery sysfs | init bind-mounts |
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
-| **GL** (`--gl-spoof`) | GPU name and available Vulkan IDs, plus an optional profile GLES feature version | byte patch of `vulkan.pastel.so` + `ro.opengles.version` when supplied |
+| **GL** (`--gl-spoof`) | GPU name and available Vulkan IDs, plus renderer and vendor strings on supported ANGLE builds | byte patches of `vulkan.pastel.so` and known `libGLESv2_angle.so` builds, plus `ro.opengles.version` when supplied |
 | **Sensors** (`--sensors`) | Profile-specific Pixel sensor set (5 on Pixel 6, 7 on Pixel 7/7 Pro), chip/vendor names, and live-varying samples | AOSP AIDL sensors HAL with profile-time ELF patching |
 | **Battery** (`--health`) | Battery state through BatteryManager, with design capacity, full charge, and charge counter derived from the profile's optional `battery_mah` | Bundled Cuttlefish health HAL |
 | **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
@@ -172,9 +172,11 @@ same x86 container and avoiding special hardware:
   root; the app-visible mount table reports ext4 at `/` and no Docker overlay.
 - [x] **Vulkan identity** — patch the vendor and device fields in
   `vulkan.pastel.so` when the profile's GPU IDs are available.
-- [ ] **GLES context identity** — report the profile's renderer and vendor from
-  a live GLES context. An Android 13 Pixel 7 guest still includes ANGLE in its
-  renderer and reports `Google Inc. (Google)` as its vendor.
+- [x] **GLES context identity on the bundled Android 13 ANGLE build** — real
+  32-bit and 64-bit GLES contexts report `ARM` and `Mali-G710` with the Pixel 7
+  profile. Redro patches the supported libraries by digest.
+- [ ] **GLES coverage across base versions** — unrecognized driver builds
+  retain their original renderer and vendor strings.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the

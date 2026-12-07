@@ -27,6 +27,7 @@ import arch_spoof
 import abi_framework
 import uname_spoof
 import gms_checkin
+import gles_profile
 import health_profile
 import sensor_metadata
 import block_rootfs
@@ -530,6 +531,7 @@ CAMERA_ASSETS = {
 }
 
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
+GLES_FILES = ["vendor/lib64/egl/libGLESv2_angle.so", "vendor/lib/egl/libGLESv2_angle.so"]
 def patch_gl(path, gpu, p):
     """Patch SwiftShader Vulkan names and property IDs without changing ELF layout."""
     with open(path, "rb") as source:
@@ -724,6 +726,21 @@ def _build_image(a, p, propmap, base, ctx):
                 print(f"    + /{f} (gl-spoof -> {gpu}, {strings} strings, {ids} Vulkan ID records)")
                 if not vk_ids:
                     print(f"    ! no Vulkan IDs known for {gpu}; add gpu_vendor_id and gpu_device_id to the profile")
+            for f in GLES_FILES:
+                data, mode = cp_bytes(cid, f)
+                if data is None:
+                    continue
+                patched = gles_profile.patch_angle_identity(data, gpu)
+                if patched is None:
+                    print(f"    ! GLES identity unavailable for /{f} and {gpu}")
+                    continue
+                dst = os.path.join(ctx, f)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as target:
+                    target.write(patched)
+                os.chmod(dst, mode)
+                df.append(f"COPY {f} /{f}")
+                print(f"    + /{f} (GLES renderer and vendor for {gpu})")
         finally:
             subprocess.run(["docker","rm",cid],capture_output=True)
     # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets

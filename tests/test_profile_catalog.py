@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import redroid_identity as redro
+import gles_profile
 from arch_spoof import files as architecture_files, load_socs
 from health_profile import patch_health_capacity
 
@@ -122,6 +123,16 @@ class ProfileCatalogTest(unittest.TestCase):
             with self.subTest(battery_mah=invalid):
                 with self.assertRaisesRegex(SystemExit, "profile battery_mah"):
                     redro.validate(dict(profile, battery_mah=invalid))
+
+    def test_gles_profile_restricts_binary_patch_to_known_builds(self):
+        self.assertIsNone(gles_profile.patch_angle_identity(b"unknown ANGLE", "Mali-G710"))
+        data = bytes(0x500000)
+        with patch("gles_profile.hashlib.sha256") as sha256:
+            sha256.return_value.hexdigest.return_value = gles_profile._X86_64
+            patched = gles_profile.patch_angle_identity(data, "Adreno 750")
+            self.assertEqual(len(patched), len(data))
+            self.assertIn(b"Adreno 750\0Qualcomm\0", patched)
+            self.assertIsNone(gles_profile.patch_angle_identity(data, "unsupported"))
 
     def test_android_12l_requires_explicit_base(self):
         profile = next(p for p in redro.load_pool(CATALOG) if p["sdk"] == "32")
