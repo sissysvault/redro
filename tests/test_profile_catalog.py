@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import struct
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -133,6 +134,39 @@ class ProfileCatalogTest(unittest.TestCase):
             self.assertEqual(len(patched), len(data))
             self.assertIn(b"Adreno 750\0Qualcomm\0", patched)
             self.assertIsNone(gles_profile.patch_angle_identity(data, "unsupported"))
+
+    def test_profile_storage_is_used_unless_data_path_is_explicit(self):
+        profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
+        args = ["redroid_identity.py", "run", profile["id"], "--name", "storage-test"]
+        with (
+            tempfile.TemporaryDirectory() as user_home,
+            patch.object(redro, "load_pool", return_value=[profile]),
+            patch.object(redro.os.path, "expanduser", side_effect=lambda path: path.replace("~", user_home, 1)),
+            patch.object(redro.block_rootfs, "prepare_data", return_value="test-volume") as prepare,
+            patch.object(redro.subprocess, "run",
+                         return_value=subprocess.CompletedProcess([], 0, "test-id", "")) as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            with patch("sys.argv", args):
+                redro.main()
+            prepare.assert_called_once_with("storage-test", 128)
+            self.assertIn("test-volume:/data", run.call_args.args[0])
+            prepare.reset_mock()
+            data_path = str(Path(user_home, "existing-data"))
+            with patch("sys.argv", args + ["--data", data_path]):
+                redro.main()
+            prepare.assert_not_called()
+            self.assertIn(f"{data_path}:/data", run.call_args.args[0])
+
+            old_path = Path(user_home, "redroid-data", "storage-test")
+            old_path.mkdir(parents=True)
+            old_file = old_path / "existing.db"
+            old_file.write_text("already present")
+            with patch("sys.argv", args):
+                with self.assertRaisesRegex(SystemExit, "Existing guest data"):
+                    redro.main()
+            prepare.assert_not_called()
+            self.assertEqual(old_file.read_text(), "already present")
 
     def test_android_12l_requires_explicit_base(self):
         profile = next(p for p in redro.load_pool(CATALOG) if p["sdk"] == "32")

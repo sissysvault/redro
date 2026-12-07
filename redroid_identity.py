@@ -104,7 +104,7 @@ def _from_mfp(e):
         "opengles_version": e.get("opengles_version"),
     }
     for key in ("sensor_metadata", "sensors_disabled", "refresh_hz", "supported_refresh_hz", "render_fps",
-                "battery_mah", "camera_ids"):
+                "battery_mah", "camera_ids", "storage_gb"):
         if key in e:
             p[key] = e[key]
     return p
@@ -146,6 +146,9 @@ def validate(p):
     capacity = p.get("battery_mah")
     if capacity is not None and (type(capacity) is not int or not 101 <= capacity <= 99_999):
         sys.exit("profile battery_mah must be an integer between 101 and 99999")
+    storage_gb = p.get("storage_gb")
+    if storage_gb is not None and (type(storage_gb) is not int or not 1 <= storage_gb <= 4096):
+        sys.exit("profile storage_gb must be an integer between 1 and 4096")
     for field in ("refresh_hz", "render_fps"):
         rate = p.get(field)
         if rate is not None and (type(rate) is not int or not 1 <= rate <= 240):
@@ -837,7 +840,16 @@ def cmd_run(a):
             rootfs_volume = block_rootfs.prepare(image, image_info=image_info)
         except Exception as e:
             sys.exit(f"block-rootfs preparation failed: {e}")
-    data = a.data or os.path.expanduser(f"~/redroid-data/{name}"); os.makedirs(data, exist_ok=True)
+    data = a.data or os.path.expanduser(f"~/redroid-data/{name}")
+    if a.data is None and p.get("storage_gb") is not None:
+        if os.path.isdir(data) and os.listdir(data):
+            sys.exit(f"Existing guest data at {data}. Use --data to keep it or choose a new guest name.")
+        try:
+            data = block_rootfs.prepare_data(name, p["storage_gb"])
+        except (RuntimeError, OSError) as e:
+            sys.exit(f"Profile storage preparation failed: {e}")
+    else:
+        os.makedirs(data, exist_ok=True)
     w = int(p.get("width") or 720)
     h = int(p.get("height") or 1280)
     dpi = p.get("dpi") or 320

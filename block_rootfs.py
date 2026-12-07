@@ -1,8 +1,11 @@
-"""Prepare an ext4-backed root for redroid's optional mount-table mode."""
+"""Prepare loop-backed ext4 volumes for Android."""
+import fcntl
+import hashlib
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 
 
 GIB = 1024 ** 3
@@ -232,4 +235,47 @@ def prepare(image, *, image_info=None):
           "--label", f"io.redro.rootfs-image-id={image_id}", volume], capture=True)
 
     _finish_population(export_image, volume, metadata, metadata_path)
+    return volume
+
+
+def prepare_data(name, capacity_gb):
+    """Return a dedicated ext4 data volume, preserving existing guest data."""
+    size = capacity_gb * 10 ** 9
+    disk_id = hashlib.sha256(name.encode()).hexdigest()[:24]
+    volume = f"redroid-data-{disk_id}"
+    cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "redroid", "data")
+    os.makedirs(cache_dir, exist_ok=True)
+    image = os.path.join(cache_dir, f"{volume}.ext4")
+    label_key = "io.redro.data-size-bytes"
+    with open(image + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        info = _volume_info(volume)
+        if os.path.isfile(image):
+            if os.path.getsize(image) != size:
+                raise RuntimeError(f"{volume} already has a different capacity. Use a new guest name.")
+        elif info is not None:
+            raise RuntimeError(f"{volume} exists without its backing file")
+        else:
+            mkfs = shutil.which("mkfs.ext4")
+            if not mkfs:
+                raise RuntimeError("profile storage requires mkfs.ext4")
+            with tempfile.NamedTemporaryFile(dir=cache_dir) as pending:
+                pending.truncate(size)
+                _run([mkfs, "-F", "-q", "-m", "0", "-L", "android-data", pending.name])
+                # Publish the backing file only after formatting succeeds.
+                os.link(pending.name, image)
+
+        if info is not None:
+            options = info.get("Options") or {}
+            labels = info.get("Labels") or {}
+            device = options.get("device", "")
+            if (options.get("type") != "ext4" or not device.startswith("/dev/loop")
+                    or labels.get(label_key) != str(size)):
+                raise RuntimeError(f"{volume} is not the expected profile data volume")
+            _attach_loop(cache_dir, image, device)
+        else:
+            device = _attach_loop(cache_dir, image)
+            _run(["docker", "volume", "create", "--driver", "local",
+                  "--opt", "type=ext4", "--opt", f"device={device}",
+                  "--label", f"{label_key}={size}", volume], capture=True)
     return volume

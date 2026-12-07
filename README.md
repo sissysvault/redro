@@ -78,6 +78,13 @@ Builds select a [published redroid image](https://hub.docker.com/r/redroid/redro
 by the profile's Android SDK. For SDK 32 (Android 12L), pass a matching custom
 image with `--base`. The same option lets you select your own base for any SDK.
 
+Set `"storage_gb": 128` in a profile to give a new guest a persistent 128 GB
+ext4 data volume. Redro creates it as a sparse file in `~/.cache/redroid/data`
+on the Docker host. Android sees the volume's capacity after filesystem
+overhead. Actual writes still consume space on the host. Use `--data` to mount
+an existing data directory, or choose a new guest name to provision a different
+capacity.
+
 ## Layers (what each one simulates)
 
 | Layer | Simulates | How |
@@ -103,6 +110,7 @@ image with `--base`. The same option lets you select your own base for any SDK.
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
+| **Data capacity** (`storage_gb`) | Android reports the capacity of the profile's own `/data` filesystem | Sparse ext4 image on a loop-backed Docker volume |
 | **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
 The ported HALs are standard AOSP reference implementations extracted from a public
@@ -170,6 +178,17 @@ same x86 container and avoiding special hardware:
   bionic patch and set Java `os.arch` for app processes.
 - [x] **/proc/mounts** — `--block-rootfs` boots Android from a loop-backed ext4
   root; the app-visible mount table reports ext4 at `/` and no Docker overlay.
+- [x] **QEMU properties on the Android 13 reference guest** — the VPS guest
+  exposed no `qemu` or `qemud` property keys in `getprop`.
+- [x] **Profile data capacity** — a guest configured with 128 GB reported about
+  125.4 GB through Android's filesystem statistics after ext4 overhead.
+- [ ] **Profile memory** — the same guest reported 8,131,780 kB of RAM from
+  the host. Profile-specific memory reporting remains open.
+- [ ] **Phone hardware services** — the reference guest advertised Wi-Fi,
+  Bluetooth, and audio output. Android registered phone, Wi-Fi, Bluetooth,
+  audio, and vibrator services. The telephony and fingerprint feature flags
+  were absent, and no fingerprint service was registered.
+  Functional behavior remains to be checked.
 - [x] **Vulkan identity** — patch the vendor and device fields in
   `vulkan.pastel.so` when the profile's GPU IDs are available.
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real
