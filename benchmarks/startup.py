@@ -46,6 +46,18 @@ def boot_milestones(container):
     return milestones
 
 
+def boot_exit_state(container, timeout):
+    try:
+        state = json.loads(docker("inspect", "--format", "{{json .State}}", container,
+                                  timeout=timeout))
+    except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return None
+    if state["Status"] not in {"exited", "dead"}:
+        return None
+    return {"status": state["Status"], "exit_code": state["ExitCode"],
+            "oom_killed": state["OOMKilled"]}
+
+
 def measure_boot(container, timeout):
     if docker("inspect", "--format", "{{.State.Status}}", container, timeout=10) not in {
         "created", "exited"
@@ -58,7 +70,15 @@ def measure_boot(container, timeout):
         try:
             booted = android(container, "getprop", "sys.boot_completed",
                              timeout=min(remaining, 5))
-        except (RuntimeError, subprocess.TimeoutExpired):
+        except RuntimeError:
+            remaining = timeout - (time.monotonic() - start)
+            if remaining > 0:
+                exit_state = boot_exit_state(container, timeout=min(remaining, 2))
+                if exit_state is not None:
+                    report["container_exit"] = exit_state
+                    break
+            booted = ""
+        except subprocess.TimeoutExpired:
             booted = ""
         if booted == "1":
             report["android_boot_completed_ms"] = elapsed_ms(start)
@@ -66,7 +86,7 @@ def measure_boot(container, timeout):
         remaining = timeout - (time.monotonic() - start)
         if remaining > 0:
             time.sleep(min(remaining, 0.5))
-    report["android_init_milestones_ms"] = boot_milestones(container)
+    report["android_init_milestones_ms"] = {} if "container_exit" in report else boot_milestones(container)
     return report
 
 
@@ -199,6 +219,8 @@ def main():
         parser.exit(1, f"{error}\n")
     print(json.dumps(report, indent=2))
     if args.phase == "boot" and report["android_boot_completed_ms"] is None:
+        if "container_exit" in report:
+            parser.exit(1, "The container stopped before Android reported boot completion.\n")
         parser.exit(1, f"Android did not report boot completion within {args.timeout}s.\n")
 
 

@@ -365,7 +365,9 @@ python3 -m benchmarks.startup process pixel7-ext4 package.name/package.name.Laun
 Use an image without a prepared ext4 volume for first-run measurements. Reuse the
 same image for cached preparation measurements. Boot timing starts a stopped
 container and measures through `sys.boot_completed=1`. It also reports any boot
-milestones available in Android's event log, even on a timeout. Launch timing requires a
+milestones available in Android's event log, even on a timeout. If the container
+stops during boot, the benchmark reports Docker's exit code and OOM status.
+Launch timing requires a
 booted guest with the display awake and unlocked. `--wake-display` wakes the
 display and dismisses the keyguard before each timed run. The runner force-stops the selected app
 before each run and records Android's `TotalTime` only when Android reports a
