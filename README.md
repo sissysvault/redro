@@ -119,6 +119,7 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
 | **Vibrator** (`--vibrator`) | One software vibrator for Android's haptics APIs | Cuttlefish AIDL vibrator service |
+| **Phone audio** (`--audio`) | Speaker and earpiece outputs with the primary mix's declared sample rates | Primary AudioPolicy device ports and routes |
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **Data capacity** (`storage_gb`) | Android reports the capacity of the profile's own `/data` filesystem | Sparse ext4 image on a loop-backed Docker volume |
@@ -130,6 +131,11 @@ AOSP image with `lpextract.py` (a small, self-contained `liblp` parser included 
 `--vibrator` uses the Cuttlefish APEX's x86-64 vendor service and needs a base
 that exposes `android.hardware.vibrator-V2-ndk.so` to vendor executables.
 The original license notice is bundled with the asset.
+
+`--audio` applies to bases that use Redroid's standalone primary audio policy.
+It declares an earpiece on the existing primary output mix. Redroid's audio HAL
+handles playback, and the speaker remains the default output.
+[Android audio policy configuration](https://source.android.com/docs/core/audio/implement-policy)
 
 Under each `sensor_metadata` entry, `max_range` and `resolution` use the Android
 units for that sensor type. `power_ma` is in milliamps, and `min_delay_us` and
@@ -252,8 +258,11 @@ same x86 container and avoiding special hardware:
   audio, and vibrator services. The telephony and fingerprint feature flags
   were absent, and no fingerprint service was registered. The guest had `eth0`
   and `lo`, Wi-Fi and Bluetooth were off, the SIM state was empty, and the
-  reported mobile network type was `Unknown`. Audio policy listed a speaker
-  output. Earpiece routing and the app-facing behavior still need verification.
+  reported mobile network type was `Unknown`. Earpiece routing and radio
+  behavior still need runtime verification.
+- [x] **Phone audio enumeration** — with `--audio`, an Android 15 app
+  enumerated an earpiece and speaker. Both ports reported the primary mix's
+  44.1 kHz sample rate.
 - [x] **Vibrator HAL enumeration** — `--vibrator` adds the Cuttlefish
   software service. Its Android 13 Binder manager returned one vibrator
   on the VPS.
@@ -410,6 +419,12 @@ camera permission. It reported an active 1440 × 3168 display at 560 dpi, with
 focused app measured 30 intervals of 66.7 ms and its 64-bit GLES context
 reported `Qualcomm` and `Adreno 830`. The isolated test kernel needed loop
 and device-mapper support for the base image's packaged APEX files.
+
+An otherwise identical Android 15 run with `--audio` exposed two outputs
+through `AudioManager.getDevices()`. Both the built-in earpiece and speaker
+reported 44100 Hz. The baseline exposed only the speaker and supplied no
+explicit rate list. The audio run's frame intervals had a median of 66.7 ms
+and a maximum of 400 ms under the test VM's load.
 
 To compare calibration data from a physical device and a guest, build and run
 the same APK on both with the hardware extra. Run it again later for another

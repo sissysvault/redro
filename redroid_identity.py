@@ -23,8 +23,11 @@ Subcommands:
   run     <sel> [--from FILE] [--image IMG] [--port P] [--name N] [--network NET]
 """
 import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile, struct, shutil
+from pathlib import Path
+
 import arch_spoof
 import abi_framework
+import audio_profile
 import uname_spoof
 import gms_checkin
 import gles_profile
@@ -738,6 +741,27 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    + /system/etc/archspoof/{arch} (app-scoped uname)")
         finally:
             subprocess.run(["docker", "rm", cid], capture_output=True)
+    if a.audio:
+        source = audio_profile.PRIMARY_POLICY
+        cid = subprocess.run(["docker", "create", a.base], check=True,
+                             text=True, capture_output=True).stdout.strip()
+        try:
+            config, mode = cp_bytes(cid, source)
+        finally:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+        if config is None:
+            sys.exit(f"--audio requires /{source} in the base image")
+        try:
+            policy = audio_profile.patch_primary_policy(config)
+        except ValueError as error:
+            sys.exit(f"Audio policy patch failed: {error}")
+        if policy != config:
+            destination = Path(ctx, source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(policy)
+            destination.chmod(mode)
+            copied.append(source)
+            print(f"    + /{source} (phone audio output ports)")
     df = [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied] + framework_copies
     # HAL rename layer: ro.hardware=redroid -> the device's real board name
     if a.hal_rename:
@@ -981,6 +1005,7 @@ def main():
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
             s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
+            s.add_argument("--audio", action="store_true", help="declare phone speaker and earpiece output ports")
             s.add_argument("--camera-spoof", action="store_true",
                            help="declare camera features and use profile IDs if Camera2 reports none")
             s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")
