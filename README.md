@@ -249,7 +249,12 @@ same x86 container and avoiding special hardware:
   configured range, resolution, power, and delays in `getSensorsList()`.
   The unconfigured sensor kept its HAL defaults.
 - [ ] **Sensor calibration** — populate range, resolution, power, and delays
-  from physical-device measurements for the catalog.
+  from physical-device measurements for the catalog. The Pixel 7 profile uses
+  Android-reported power values for its six modeled sensors. The Pixel 6a,
+  Pixel 7a, and Pixel 9 profiles use measured resolution for their
+  accelerometer, gyroscope, magnetometer, and pressure sensor.
+  [Pixel 7 handset report](https://support.google.com/pixelphone/thread/275104522?hl=fr&msgid=275255171)
+  [Physical-device measurements, tables II and V](https://www.ndss-symposium.org/wp-content/uploads/2025-92-paper.pdf)
 - [x] **Automatic device check-in** — retry GSF check-in on first boot until the
   Android ID appears; the base image must include GMS and reach a validated network.
 

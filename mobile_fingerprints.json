@@ -592,27 +592,33 @@
     "sensor_metadata": {
       "accelerometer": {
         "name": "LSM6DSV Accelerometer",
-        "vendor": "STMicro"
+        "vendor": "STMicro",
+        "power_ma": 0.001
       },
       "gyroscope": {
         "name": "LSM6DSV Gyroscope",
-        "vendor": "STMicro"
+        "vendor": "STMicro",
+        "power_ma": 0.001
       },
       "magnetometer": {
         "name": "MMC56X3X Magnetometer",
-        "vendor": "MEMSIC"
+        "vendor": "MEMSIC",
+        "power_ma": 0.001
       },
       "light": {
         "name": "TMD3719 Ambient Light",
-        "vendor": "AMS"
+        "vendor": "AMS",
+        "power_ma": 0.001
       },
       "proximity": {
         "name": "TMD3719 Proximity (wake-up)",
-        "vendor": "AMS"
+        "vendor": "AMS",
+        "power_ma": 0.001
       },
       "pressure": {
         "name": "ICP20100 Pressure Sensor",
-        "vendor": "InvenSense"
+        "vendor": "InvenSense",
+        "power_ma": 0.001
       }
     },
     "sensors_disabled": [
@@ -657,15 +663,18 @@
     "sensor_metadata": {
       "accelerometer": {
         "name": "LSM6DSV Accelerometer",
-        "vendor": "STMicro"
+        "vendor": "STMicro",
+        "resolution": 0.00479
       },
       "gyroscope": {
         "name": "LSM6DSV Gyroscope",
-        "vendor": "STMicro"
+        "vendor": "STMicro",
+        "resolution": 0.00122
       },
       "magnetometer": {
         "name": "MMC56X3X Magnetometer",
-        "vendor": "MEMSIC"
+        "vendor": "MEMSIC",
+        "resolution": 0.0976
       },
       "light": {
         "name": "TMD3719 Ambient Light",
@@ -677,7 +686,8 @@
       },
       "pressure": {
         "name": "ICP20100 Pressure Sensor",
-        "vendor": "InvenSense"
+        "vendor": "InvenSense",
+        "resolution": 0.0001
       }
     },
     "sensors_disabled": [
@@ -738,6 +748,37 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G715-Immortalis MC10",
     "chipset": "Google Tensor G4",
+    "sensors_disabled": ["relative_humidity", "hinge_angle", "ambient_temperature"],
+    "sensor_metadata": {
+      "accelerometer": {
+        "name": "ICM45631 Accelerometer",
+        "vendor": "Invensense",
+        "resolution": 0.000599
+      },
+      "gyroscope": {
+        "name": "ICM45631 Gyroscope",
+        "vendor": "Invensense",
+        "resolution": 0.000133
+      },
+      "magnetometer": {
+        "name": "MMC5616 Magnetometer",
+        "vendor": "MEMSIC",
+        "resolution": 0.0976
+      },
+      "pressure": {
+        "name": "ICP20100 Pressure Sensor",
+        "vendor": "InvenSense",
+        "resolution": 0.0001
+      },
+      "light": {
+        "name": "TMD3733 Ambient Light",
+        "vendor": "AMS"
+      },
+      "proximity": {
+        "name": "TMD3733 Proximity (wake-up)",
+        "vendor": "AMS"
+      }
+    },
     "supported_android_versions": [
       14,
       15
@@ -860,6 +901,37 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G78",
     "chipset": "Google Tensor G1",
+    "sensors_disabled": ["relative_humidity", "hinge_angle", "ambient_temperature"],
+    "sensor_metadata": {
+      "accelerometer": {
+        "name": "LSM6DSR Accelerometer",
+        "vendor": "STMicro",
+        "resolution": 0.00478
+      },
+      "gyroscope": {
+        "name": "LSM6DSR Gyroscope",
+        "vendor": "STMicro",
+        "resolution": 0.00122
+      },
+      "magnetometer": {
+        "name": "MMC56X3X Magnetometer",
+        "vendor": "MEMSIC",
+        "resolution": 0.0976
+      },
+      "pressure": {
+        "name": "ICP10101 Pressure Sensor",
+        "vendor": "InvenSense",
+        "resolution": 0.0001
+      },
+      "light": {
+        "name": "TMD3719 Ambient Light",
+        "vendor": "AMS"
+      },
+      "proximity": {
+        "name": "TMD3719 Proximity (wake-up)",
+        "vendor": "AMS"
+      }
+    },
     "supported_android_versions": [
       12,
       13,
