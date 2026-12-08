@@ -2,6 +2,7 @@ import argparse
 from collections import Counter
 import contextlib
 import io
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -50,6 +51,7 @@ class ProfileCatalogTest(unittest.TestCase):
 
     def test_catalog_build_and_launch(self):
         profiles = redro.load_pool(CATALOG)
+        source_profiles = json.loads(CATALOG.read_text())
         self.assertTrue(profiles)
         self.assertEqual(len({p["id"] for p in profiles}), len(profiles))
         for index, profile in enumerate(profiles):
@@ -68,6 +70,10 @@ class ProfileCatalogTest(unittest.TestCase):
                         dockerfile = Path(args[-1], "Dockerfile").read_text().splitlines()
                         self.assertIn(f'LABEL {redro.DISPLAY_PREFIX_LABEL}="display"', dockerfile)
                         build_prop = Path(args[-1], "system/build.prop").read_text()
+                        expected_fp = source_profiles[index]["build_fingerprint"].strip()
+                        for key in ("ro.build.fingerprint", "ro.system.build.fingerprint",
+                                    "ro.bootimage.build.fingerprint"):
+                            self.assertIn(f"{key}={expected_fp}", build_prop.splitlines())
                         expected_version = profile.get("opengles_version")
                         if expected_version is None:
                             expected_version = 196609

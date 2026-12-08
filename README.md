@@ -175,6 +175,9 @@ same x86 container and avoiding special hardware:
   profile's display geometry and renderer FPS at launch, and forward its refresh
   rate and camera IDs to the framework patcher. The CLI regression test covers
   every catalog profile with Docker mocked.
+- [x] **Catalog build fingerprints** — write the supplied fingerprint into the
+  generated build properties for all 155 profiles. The serial, bootloader, and
+  baseband generators retain their existing values.
 - [x] **Profile refresh mode lists** — accept a per-profile list for the default
   display's Java APIs. The generated methods assemble at all six catalog SDK
   levels and passed an Android 13 runtime test with simulated display modes.
@@ -382,7 +385,8 @@ adb logcat -d -s RedroProfileProbe:I RedroSensorProbe:I
 ```
 
 The main JSON line includes the build fingerprint and the latest battery
-readings. Unsupported battery properties appear as `null`. Match sensor
+readings. The verifier also checks the fingerprint when this field is present.
+Unsupported battery properties appear as `null`. Match sensor
 lines by type, name, and wake-up status. Range and resolution use each
 sensor type's units. The probe requests Android's high sampling rate
 permission so the platform reports the sensor's minimum delay without the

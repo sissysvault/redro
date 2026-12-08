@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from camera_profile import camera_ids_for_profile
 from display_profile import refresh_rate_bits
-from redroid_identity import load_pool, select, valid_refresh_rate, validate
+from redroid_identity import fingerprint, load_pool, select, valid_refresh_rate, validate
 
 
 def read_report(lines):
@@ -35,6 +35,8 @@ def check_report(profile, report):
         "display_id": 0,
         "density_dpi": int(profile.get("dpi") or 320),
     }
+    if "build_fingerprint" in report:
+        expected["build_fingerprint"] = fingerprint(profile)
     if "mode_width" in report or "mode_height" in report:
         expected["mode_width"] = int(profile.get("width") or 720)
         expected["mode_height"] = int(profile.get("height") or 1280)

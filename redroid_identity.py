@@ -77,7 +77,7 @@ def _parse_fp(fp):
 
 def _from_mfp(e):
     """adapt a mobile_fingerprints.json entry to the internal atom set."""
-    fp = e.get("build_fingerprint", "")
+    fp = e.get("build_fingerprint", "").strip()
     pf = _parse_fp(fp) or {}
     sdk = str(e.get("sdk_version", pf.get("sdk", "")))
     p = {
@@ -106,6 +106,8 @@ def _from_mfp(e):
         "gpu_vendor_id": e.get("gpu_vendor_id"), "gpu_device_id": e.get("gpu_device_id"),
         "opengles_version": e.get("opengles_version"),
     }
+    if pf:
+        p["build_fingerprint"] = fp
     for key in ("sensor_metadata", "sensors_disabled", "refresh_hz", "supported_refresh_hz", "render_fps",
                 "battery_mah", "camera_ids", "storage_gb", "ram_mb"):
         if key in e:
@@ -184,7 +186,15 @@ def validate(p):
             sys.exit("profile camera_ids must contain 1 to 16 distinct numeric strings")
 
 # ---------------- identity computation ----------------
-def fingerprint(p): return f"{p['brand']}/{p['product']}/{p['device']}:{p['release']}/{p['build_id']}/{p['incremental']}:{p['type']}/{p['tags']}"
+def fingerprint_from_fields(p):
+    return (f"{p['brand']}/{p['product']}/{p['device']}:{p['release']}/"
+            f"{p['build_id']}/{p['incremental']}:{p['type']}/{p['tags']}")
+
+
+def fingerprint(p):
+    return p.get("build_fingerprint") or fingerprint_from_fields(p)
+
+
 def flavor(p):      return f"{p['product']}-{p['type']}"
 def description(p): return f"{p['product']}-{p['type']} {p['release']} {p['build_id']} {p['incremental']} {p['tags']}"
 def build_date(p):
@@ -254,7 +264,8 @@ def identity_keys(path, part, p):
 
 import hashlib
 def _h(p, salt):
-    return hashlib.sha1((salt + fingerprint(p)).encode()).hexdigest()
+    # Keep generated identifiers stable when a catalog fingerprint differs from its fields.
+    return hashlib.sha1((salt + fingerprint_from_fields(p)).encode()).hexdigest()
 
 def gen_serial(p):
     """Stable, plausible phone-style serial derived from the fingerprint."""
@@ -645,7 +656,8 @@ def _build_image(a, p, propmap, base, ctx):
     extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
     for path, part in PROP_FILES.items():
         if path not in propmap: continue
-        txt = apply_keys(propmap[path], identity_keys(path, part, p))
+        txt = scrub_tokens(propmap[path], base, p)
+        txt = apply_keys(txt, identity_keys(path, part, p))
         if path == "system/build.prop":
             txt = apply_keys(txt, hardening_keys())
             gles_version = p.get("opengles_version")
@@ -659,7 +671,6 @@ def _build_image(a, p, propmap, base, ctx):
             txt = apply_keys(txt, abi_app_keys(p))
         if a.uname_spoof and path == "system/build.prop":
             txt = apply_keys(txt, {"ro.unamespoof.enabled": "1"})
-        txt = scrub_tokens(txt, base, p)
         dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as target:
             target.write(txt)
