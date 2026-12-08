@@ -10,7 +10,7 @@ optional bionic patch handles app-process uname(); this module installs it befor
 zygote starts and supplies the /proc file surface.
 """
 import json, os
-from health_profile import BATTERY_LEVEL, charge_values
+from health_profile import BATTERY_LEVEL, battery_capacity_mah, charge_values
 
 ARMV8_FEATURES = ("fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp "
                   "cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 "
@@ -151,17 +151,17 @@ $MB sed '/overlay/d' /proc/filesystems > /dev/as_filesystems 2>/dev/null && \
 # battery sysfs (some apps read /sys/class/power_supply directly). NOTE: redroid's
 # base health HAL is a no-battery container stub that does not surface
 # /sys/class/power_supply, so the BatteryManager API path uses the AOSP health HAL
-# (see --health); this sysfs tree covers direct-reading code paths.
+# (see --health). Match the bundled Cuttlefish service's fixed telemetry here.
 BD=/dev/pwrsupply
 $MB mkdir -p $BD/battery $BD/ac $BD/usb 2>/dev/null
 for kv in "present 1" "status Charging" "capacity {level}" "health Good" "technology Li-ion" \\
-          "voltage_now 4012000" "current_now -356000" "temp 283" "charge_counter {counter}" \\
-          "charge_full {full}" "charge_full_design {design}" "cycle_count 42" \\
+          "voltage_now 3600000" "current_now 400000" "temp 350" "charge_counter {counter}" \\
+          "charge_full {full}" "charge_full_design {full}" "cycle_count 32" \\
           "capacity_level Normal" "type Battery" "scope Device"; do
     set -- $kv; echo "$2" > $BD/battery/$1 2>/dev/null
 done
 echo 1 > $BD/ac/online 2>/dev/null; echo Mains > $BD/ac/type 2>/dev/null; echo 1 > $BD/ac/present 2>/dev/null
-echo 0 > $BD/usb/online 2>/dev/null; echo USB > $BD/usb/type 2>/dev/null; echo 1 > $BD/usb/present 2>/dev/null
+echo 1 > $BD/usb/online 2>/dev/null; echo USB > $BD/usb/type 2>/dev/null; echo 1 > $BD/usb/present 2>/dev/null
 $MB mount -o bind $BD /sys/class/power_supply 2>/dev/null
 # NOTE: /proc/mounts cannot be bind-faked from inside the image -- it is a per-process
 # symlink to /proc/self/mounts, so the overlay/containerd rootfs line stays visible to
@@ -181,12 +181,8 @@ def files(profile, socs, proc_spoof=True, uname_spoof=False):
         })
     if proc_spoof or uname_spoof:
         if proc_spoof:
-            capacity = profile.get("battery_mah")
-            if capacity is None:
-                script = SCRIPT.format(level=87, counter=3_200_000, full=4_500_000, design=4_575_000)
-            else:
-                full, counter = charge_values(capacity)
-                script = SCRIPT.format(level=BATTERY_LEVEL, counter=counter, full=full, design=full)
+            full, counter = charge_values(battery_capacity_mah(profile))
+            script = SCRIPT.format(level=BATTERY_LEVEL, counter=counter, full=full)
         else:
             script = """#!/system/bin/sh
 MB=/system/bin/toybox

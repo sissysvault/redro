@@ -181,6 +181,9 @@ same x86 container and avoiding special hardware:
   and full charge, and calculate the charge counter at the simulated 85% level.
   The bundled health service and simulated power-supply files use the same
   charge values. Verified both on an Android 13 guest with a 5,000 mAh profile.
+  Profiles that omit `battery_mah` use 4,000 mAh and a 3,400,000 µAh counter.
+  The sysfs voltage, temperature, charge current, cycle count, and USB charger
+  state follow the bundled Cuttlefish service's simulated readings.
 - [ ] **Battery calibration** — verify battery values against measurements from
   physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
@@ -230,8 +233,9 @@ same x86 container and avoiding special hardware:
   on the VPS.
 - [x] **Vibrator framework enumeration** — Android's framework manager
   returned ID `1` and loaded that controller's capabilities.
-- [ ] **Vibrator framework verification** — confirm
-  `Vibrator.hasVibrator()` from a Java client.
+- [x] **Vibrator framework verification** — an ordinary app on the
+  Android 13 VPS guest received `true` from `Vibrator.hasVibrator()` with
+  the Cuttlefish service installed.
 - [x] **Vulkan identity** — patch the vendor and device fields in
   `vulkan.pastel.so` when the profile's GPU IDs are available.
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real

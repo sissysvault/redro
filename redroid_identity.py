@@ -632,9 +632,13 @@ def _build_image(a, p, propmap, base, ctx):
         for path, (content, mode) in arch_spoof.files(
             p, socs, proc_spoof=not a.no_arch_spoof, uname_spoof=a.uname_spoof
         ).items():
-            dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
-            open(dst,"w").write(content); os.chmod(dst, mode)
-            copied.append(path); print(f"    + /{path} (arch-spoof)")
+            dst = os.path.join(ctx, path)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "w") as target:
+                target.write(content)
+            os.chmod(dst, mode)
+            copied.append(path)
+            print(f"    + /{path} (arch-spoof)")
 
     framework_copies = []
     architecture = a.abi_decouple or a.uname_spoof
@@ -784,9 +788,9 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    ~ sensor metadata: {', '.join(changed)}")
                 else:
                     print("    ! generic sensor metadata retained; profile may set sensor_metadata")
-            if label == "health" and p.get("battery_mah") is not None:
+            if label == "health":
                 try:
-                    data = health_profile.patch_health_capacity(data, p["battery_mah"])
+                    data = health_profile.patch_health_capacity(data, health_profile.battery_capacity_mah(p))
                 except ValueError as e:
                     sys.exit(f"Battery capacity patch failed: {e}")
             with open(dst, "wb") as target:

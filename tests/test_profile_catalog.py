@@ -176,6 +176,38 @@ class ProfileCatalogTest(unittest.TestCase):
             self.assertIn(f'"{setting}"', script)
         self.assertNotIn("@", script)
 
+    def test_battery_defaults_agree_in_build_context(self):
+        profile = dict(redro.load_pool(CATALOG)[0], battery_mah=None)
+        props = {"system/build.prop": f"ro.build.version.sdk={profile['sdk']}\n"}
+        args = ["redroid_identity.py", "build", profile["id"], "--health"]
+        health_path = "vendor/bin/hw/android.hardware.health-service.example"
+
+        def docker(command, **_kwargs):
+            if command[1] == "build":
+                context = Path(command[-1])
+                script = (context / "system/bin/archspoof.sh").read_text()
+                for setting in ("capacity 85", "charge_counter 3400000", "charge_full 4000000",
+                                "charge_full_design 4000000", "voltage_now 3600000",
+                                "current_now 400000", "temp 350", "cycle_count 32"):
+                    self.assertIn(f'"{setting}"', script)
+                self.assertIn("echo 1 > $BD/usb/online", script)
+                service = (context / health_path).read_bytes()
+                self.assertEqual(service.count(struct.pack("<I", 3_400_000)), 2)
+                self.assertIn(bytes.fromhex("c7 47 60") + struct.pack("<I", 4_000_000), service)
+            return subprocess.CompletedProcess(command, 0, "test-id", "")
+
+        with (
+            patch("sys.argv", args),
+            patch.object(redro, "load_pool", return_value=[profile]),
+            patch.object(redro, "extract", return_value=props),
+            patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+            patch.object(redro.abi_framework, "patch_framework_jar"),
+            patch.object(redro.subprocess, "run", side_effect=docker) as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            redro.main()
+        self.assertEqual(run.call_args.args[0][1], "build")
+
     def test_battery_capacity_rejects_out_of_range_or_fractional_values(self):
         profile = redro.load_pool(CATALOG)[0]
         for invalid in (True, 0, 100, 5000.5, "5000", 100_000):

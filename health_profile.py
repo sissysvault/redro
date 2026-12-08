@@ -5,10 +5,16 @@ import struct
 
 # HealthImpl reports a fixed 85% in both HealthInfo and getCapacity().
 BATTERY_LEVEL = 85
+DEFAULT_BATTERY_CAPACITY_MAH = 4_000
 _FULL_CHARGE_UPDATE = bytes.fromhex("48 b8 20 00 00 00 00 09 3d 00 66 c7 06 01 01")
 _CHARGE_COUNTER_UPDATE = bytes.fromhex("48 89 46 28 c7 46 30 e0 fd 1c 00 48 8d 35")
 _CHARGE_COUNTER_PROPERTY = bytes.fromhex("53 48 89 fb c7 02 e0 fd 1c 00 e8")
 _UPDATE_TAIL = bytes.fromhex("e9 98 c0 00 00 cc cc cc cc cc cc cc cc 53 48 89 fb")
+
+
+def battery_capacity_mah(profile):
+    capacity = profile.get("battery_mah")
+    return DEFAULT_BATTERY_CAPACITY_MAH if capacity is None else capacity
 
 
 def charge_values(capacity_mah):
