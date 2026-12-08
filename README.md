@@ -191,6 +191,10 @@ same x86 container and avoiding special hardware:
   physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
+- [x] **Android 12L framework assembly** — rebuilt Google's SDK 32 x86-64
+  test framework with the refresh, camera, memory, and ABI patches. Android
+  12L still requires a compatible Docker base for launch.
+  [Pinned Android 12L test image](https://android.googlesource.com/platform/tools/base/+/refs/heads/studio-ladybug-release/bazel/toplevel.WORKSPACE#140)
 - [x] **Android 14 framework assembly** — the refresh, camera, and memory
   patches assembled together against the stock Redroid Android 14 framework
   with smali and baksmali 3.0.9.
@@ -374,6 +378,13 @@ sensor type's units. The probe requests Android's high sampling rate
 permission so the platform reports the sensor's minimum delay without the
 200 Hz cap. [BatteryManager](https://developer.android.com/reference/android/os/BatteryManager)
 [Sensor](https://developer.android.com/reference/android/hardware/Sensor)
+
+The hardware report also includes app-visible RAM and `StatFs` capacity for
+the app data volume, in bytes. Android 14 and later include advertised RAM.
+The `proc_memtotal_kib` value reports the app's kernel memory reading when
+accessible and is `null` if the file cannot be read.
+[Android memory API](https://developer.android.com/reference/android/app/ActivityManager.MemoryInfo)
+[Android StatFs API](https://developer.android.com/reference/android/os/StatFs)
 
 ## Startup benchmarks
 

@@ -1,6 +1,7 @@
 package dev.redro.profileprobe;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
@@ -20,12 +21,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.StatFs;
 import android.os.Vibrator;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.WindowManager;
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.io.IOException;
 import java.util.Arrays;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -106,6 +111,10 @@ public final class ProbeActivity extends Activity {
                 report.put("build_fingerprint", Build.FINGERPRINT);
                 report.put("battery", readBattery());
                 report.put("sensor_count", logSensors());
+                report.put("memory", readMemory());
+                StatFs storage = new StatFs(getDataDir().getAbsolutePath());
+                report.put("app_data_total_bytes", storage.getTotalBytes());
+                report.put("app_data_available_bytes", storage.getAvailableBytes());
             }
             if (getIntent().getBooleanExtra("measure_gles", false)) {
                 report.put("gles", readGles());
@@ -122,6 +131,33 @@ public final class ProbeActivity extends Activity {
             Log.e(TAG, "Profile probe failed", error);
         }
         finish();
+    }
+
+    private JSONObject readMemory() throws JSONException {
+        JSONObject values = new JSONObject();
+        ActivityManager manager = getSystemService(ActivityManager.class);
+        if (manager != null) {
+            ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(info);
+            values.put("total_bytes", info.totalMem);
+            values.put("available_bytes", info.availMem);
+            if (Build.VERSION.SDK_INT >= 34) {
+                values.put("advertised_bytes", info.advertisedMem);
+            }
+        }
+        try (BufferedReader source = new BufferedReader(new FileReader("/proc/meminfo"))) {
+            String line;
+            while ((line = source.readLine()) != null) {
+                if (line.startsWith("MemTotal:")) {
+                    String[] fields = line.split("\\s+");
+                    values.put("proc_memtotal_kib", Long.parseLong(fields[1]));
+                    break;
+                }
+            }
+        } catch (IOException | SecurityException error) {
+            values.put("proc_memtotal_kib", JSONObject.NULL);
+        }
+        return values;
     }
 
     private JSONObject readGles() throws JSONException {
