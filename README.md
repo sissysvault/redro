@@ -327,15 +327,21 @@ across builds.
 ANDROID_SDK_ROOT=/path/to/Android/Sdk bash benchmarks/profile_probe/build.sh /tmp/redro-probe
 adb install -r /tmp/redro-probe/profile-probe.apk
 adb shell am start -W -n dev.redro.profileprobe/.ProbeActivity
-adb logcat -d -s RedroProfileProbe:I
+adb logcat -d -v raw -s RedroProfileProbe:I
 ```
 
 Run this after the guest reaches `sys.boot_completed=1` with the display
 awake and unlocked. The latest JSON line records the app UID, camera
 permission and feature flags, Camera2 IDs, default display geometry and
 refresh modes, and `Vibrator.hasVibrator()`. On Android 14 and later it also
-records the active mode's HDR types. Compare these values with the profile used
-to build and start the guest.
+records the active mode's HDR types. Use the same profile and catalog that
+built and started the guest to check the latest report. The check expects
+`--camera-spoof` at build time and exits with a nonzero status for a mismatch.
+
+```sh
+adb logcat -d -v raw -s RedroProfileProbe:I |
+  python3 benchmarks/profile_probe/verify.py "Galaxy S24 Ultra" --from mobile_fingerprints.json
+```
 
 To measure app callback cadence, leave the probe focused after launching it
 with the extra below. Allow up to ten seconds for the JSON report.

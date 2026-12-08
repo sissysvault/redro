@@ -91,6 +91,8 @@ public final class ProbeActivity extends Activity {
                 report.put("refresh_hz", display.getRefreshRate());
                 Display.Mode activeMode = display.getMode();
                 report.put("active_mode_hz", activeMode.getRefreshRate());
+                report.put("mode_width", activeMode.getPhysicalWidth());
+                report.put("mode_height", activeMode.getPhysicalHeight());
                 if (Build.VERSION.SDK_INT >= 34) {
                     report.put("active_mode_hdr_types", new JSONArray(activeMode.getSupportedHdrTypes()));
                 }
