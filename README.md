@@ -326,6 +326,23 @@ The existing Android 13 Pixel 7 benchmark guest reported 15 Hz and completed a
 30-interval sample. Both the median and longest intervals were 66.7 ms. This
 run used the guest's existing framework and established a 15 Hz baseline.
 
+To compare calibration data from a physical device and a guest, build and run
+the same APK on both with the hardware extra. Run it again later for another
+battery reading.
+
+```sh
+adb shell am start -W -n dev.redro.profileprobe/.ProbeActivity --ez measure_hardware true
+adb logcat -d -s RedroProfileProbe:I RedroSensorProbe:I
+```
+
+The main JSON line includes the build fingerprint and the latest battery
+readings. Unsupported battery properties appear as `null`. Match sensor
+lines by type, name, and wake-up status. Range and resolution use each
+sensor type's units. The probe requests Android's high sampling rate
+permission so the platform reports the sensor's minimum delay without the
+200 Hz cap. [BatteryManager](https://developer.android.com/reference/android/os/BatteryManager)
+[Sensor](https://developer.android.com/reference/android/hardware/Sensor)
+
 ## Startup benchmarks
 
 Run each phase separately on the Docker host with Python 3:

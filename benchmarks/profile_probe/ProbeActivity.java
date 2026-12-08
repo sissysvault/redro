@@ -1,9 +1,14 @@
 package dev.redro.profileprobe;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -22,6 +27,7 @@ import org.json.JSONObject;
 
 public final class ProbeActivity extends Activity {
     private static final String TAG = "RedroProfileProbe";
+    private static final String SENSOR_TAG = "RedroSensorProbe";
     private static final int FRAME_INTERVAL_COUNT = 30;
     private static final long FRAME_SAMPLE_TIMEOUT_MS = 10_000;
 
@@ -90,6 +96,11 @@ public final class ProbeActivity extends Activity {
             }
             Vibrator vibrator = getSystemService(Vibrator.class);
             report.put("has_vibrator", vibrator != null && vibrator.hasVibrator());
+            if (getIntent().getBooleanExtra("measure_hardware", false)) {
+                report.put("build_fingerprint", Build.FINGERPRINT);
+                report.put("battery", readBattery());
+                report.put("sensor_count", logSensors());
+            }
             if (getIntent().getBooleanExtra("measure_frames", false)) {
                 frameReport = report;
                 frameIntervalsNs = new long[FRAME_INTERVAL_COUNT];
@@ -102,6 +113,71 @@ public final class ProbeActivity extends Activity {
             Log.e(TAG, "Profile probe failed", error);
         }
         finish();
+    }
+
+    private JSONObject readBattery() throws JSONException {
+        JSONObject values = new JSONObject();
+        BatteryManager manager = getSystemService(BatteryManager.class);
+        if (manager != null) {
+            putBatteryProperty(values, manager, "charge_counter_uah",
+                    BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+            putBatteryProperty(values, manager, "capacity_percent",
+                    BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            putBatteryProperty(values, manager, "current_now_ua",
+                    BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            putBatteryProperty(values, manager, "current_average_ua",
+                    BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
+        }
+        Intent status = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (status != null) {
+            putBatteryExtra(values, status, "health", BatteryManager.EXTRA_HEALTH);
+            putBatteryExtra(values, status, "status", BatteryManager.EXTRA_STATUS);
+            putBatteryExtra(values, status, "plugged", BatteryManager.EXTRA_PLUGGED);
+            putBatteryExtra(values, status, "temperature_tenths_c", BatteryManager.EXTRA_TEMPERATURE);
+            putBatteryExtra(values, status, "voltage_mv", BatteryManager.EXTRA_VOLTAGE);
+        }
+        return values;
+    }
+
+    private static void putBatteryProperty(JSONObject values, BatteryManager manager, String key,
+            int property) throws JSONException {
+        long value = manager.getLongProperty(property);
+        values.put(key, value == Long.MIN_VALUE ? JSONObject.NULL : Long.valueOf(value));
+    }
+
+    private static void putBatteryExtra(JSONObject values, Intent status, String key, String extra)
+            throws JSONException {
+        if (status.hasExtra(extra)) {
+            values.put(key, status.getIntExtra(extra, 0));
+        }
+    }
+
+    private int logSensors() throws JSONException {
+        SensorManager manager = getSystemService(SensorManager.class);
+        if (manager == null) {
+            return 0;
+        }
+        int count = 0;
+        for (Sensor sensor : manager.getSensorList(Sensor.TYPE_ALL)) {
+            JSONObject values = new JSONObject();
+            values.put("type", sensor.getStringType());
+            values.put("name", sensor.getName());
+            values.put("vendor", sensor.getVendor());
+            values.put("wake_up", sensor.isWakeUpSensor());
+            putSensorNumber(values, "max_range", sensor.getMaximumRange());
+            putSensorNumber(values, "resolution", sensor.getResolution());
+            putSensorNumber(values, "power_ma", sensor.getPower());
+            values.put("min_delay_us", sensor.getMinDelay());
+            values.put("max_delay_us", sensor.getMaxDelay());
+            Log.i(SENSOR_TAG, values.toString());
+            count++;
+        }
+        return count;
+    }
+
+    private static void putSensorNumber(JSONObject values, String key, float value)
+            throws JSONException {
+        values.put(key, Float.isFinite(value) ? Float.valueOf(value) : JSONObject.NULL);
     }
 
     @Override
