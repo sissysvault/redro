@@ -1,7 +1,7 @@
 """
 arch_spoof.py -- the ARM /proc + container presentation layer.
 
-Generates an ARM /proc/cpuinfo + /proc/version from the device's real SoC and an
+Generates an ARM /proc/cpuinfo + /proc/version from profile metadata and an
 init service that bind-mounts them over the container defaults at boot, so every
 file-level read of the CPU reports arm64.  Deterministic; built into the image.
 
@@ -20,8 +20,16 @@ def load_socs(path):
     with open(path) as source:
         return json.load(source)
 
+def soc_model_name(value):
+    name = " ".join(value.casefold().split())
+    for vendor in ("google", "qualcomm", "samsung", "mediatek"):
+        name = name.removeprefix(vendor + " ")
+    return name.removesuffix(" 5g") if name.startswith("snapdragon ") else name
+
 def gen_cpuinfo(profile, socs):
-    soc = socs.get(profile.get("chipset") or profile.get("platform") or "", socs["_default"])
+    name = profile.get("chipset") or profile.get("platform") or ""
+    models = {soc_model_name(model): specs for model, specs in socs.items()}
+    soc = models.get(soc_model_name(name), socs["_default"])
     out, n = [], 0
     for part, count, _name in soc["cores"]:
         for _ in range(count):

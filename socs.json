@@ -1,8 +1,12 @@
 {
+  "Tensor G1":       {"cores":[["0xd44",2,"Cortex-X1"],["0xd0b",2,"Cortex-A76"],["0xd05",4,"Cortex-A55"]],"impl":"0x41","arch":8,"hw":"Google Tensor G1"},
   "Tensor G2":       {"cores":[["0xd44",2,"Cortex-X1"],["0xd41",2,"Cortex-A78"],["0xd05",4,"Cortex-A55"]],"impl":"0x41","arch":8,"hw":"Google Tensor G2"},
-  "Tensor G3":       {"cores":[["0xd4e",1,"Cortex-X3"],["0xd41",4,"Cortex-A715"],["0xd05",4,"Cortex-A510"]],"impl":"0x41","arch":8,"hw":"Google Tensor G3"},
-  "Snapdragon 8 Gen 2":{"cores":[["0xd4e",1,"Cortex-X3"],["0xd4d",2,"Cortex-A715"],["0xd41",2,"Cortex-A710"],["0xd05",3,"Cortex-A510"]],"impl":"0x41","arch":8,"hw":"Qualcomm Technologies, Inc SM8550"},
-  "Snapdragon 8 Gen 3":{"cores":[["0xd4f",1,"Cortex-X4"],["0xd4d",5,"Cortex-A720"],["0xd05",2,"Cortex-A520"]],"impl":"0x41","arch":8,"hw":"Qualcomm Technologies, Inc SM8650"},
+  "Tensor G3":       {"cores":[["0xd4e",1,"Cortex-X3"],["0xd4d",4,"Cortex-A715"],["0xd46",4,"Cortex-A510"]],"impl":"0x41","arch":8,"hw":"Google Tensor G3"},
+  "Tensor G4":       {"cores":[["0xd82",1,"Cortex-X4"],["0xd81",3,"Cortex-A720"],["0xd80",4,"Cortex-A520"]],"impl":"0x41","arch":8,"hw":"Google Tensor G4"},
+  "Snapdragon 8 Gen 2":{"cores":[["0xd4e",1,"Cortex-X3"],["0xd4d",2,"Cortex-A715"],["0xd47",2,"Cortex-A710"],["0xd46",3,"Cortex-A510"]],"impl":"0x41","arch":8,"hw":"Qualcomm Technologies, Inc SM8550"},
+  "Snapdragon 8 Gen 3":{"cores":[["0xd82",1,"Cortex-X4"],["0xd81",5,"Cortex-A720"],["0xd80",2,"Cortex-A520"]],"impl":"0x41","arch":8,"hw":"Qualcomm Technologies, Inc SM8650"},
   "Snapdragon 888": {"cores":[["0xd44",1,"Cortex-X1"],["0xd41",3,"Cortex-A78"],["0xd05",4,"Cortex-A55"]],"impl":"0x41","arch":8,"hw":"Qualcomm Technologies, Inc SM8350"},
+  "Exynos 2400e":    {"cores":[["0xd82",1,"Cortex-X4"],["0xd81",5,"Cortex-A720"],["0xd80",4,"Cortex-A520"]],"impl":"0x41","arch":8,"hw":"Samsung Exynos 2400e"},
+  "Helio G99":       {"cores":[["0xd0b",2,"Cortex-A76"],["0xd05",6,"Cortex-A55"]],"impl":"0x41","arch":8,"hw":"MediaTek Helio G99"},
   "_default":        {"cores":[["0xd44",1,"Cortex-X1"],["0xd41",3,"Cortex-A78"],["0xd05",4,"Cortex-A55"]],"impl":"0x41","arch":8,"hw":"ARMv8 Processor"}
 }

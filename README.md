@@ -99,7 +99,7 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 | **Identity** | brand / model / device / fingerprint / build-id / patch / tags / type across **all 8** partitions (system, product, system_ext, 3×dlkm, vendor, odm) | `build.prop` rewrite + token normalisation |
 | **Boot state** | verifiedbootstate=green, bootloader locked, verity enforcing | `androidboot.*` launch args |
 | **Build posture** | `ro.debuggable=0`, release-keys, user build, selinux enforcing | `build.prop` |
-| **CPU report** | ARM `/proc/cpuinfo` (real SoC core topology) + arm64 `/proc/version` | init bind-mount service |
+| **CPU report** | ARM `/proc/cpuinfo` (chipset-specific core part numbers for mapped SoCs) + arm64 `/proc/version` | init bind-mount service |
 | **ABI** (`--abi-spoof`) | Legacy mode: arm64 first in system ABI properties while retaining x86 execution ABIs; native bridge enabled | `build.prop` |
 | **App ABI** (`--abi-decouple`) | App processes report `[arm64-v8a, armeabi-v7a, armeabi]` through `Build`; PackageManager retains the base image's real install ABI | Per-app framework hook + private properties |
 | **Native architecture** (`--uname-spoof`) | App-process `uname()` and Java `os.arch` report `aarch64`; system services retain x86 | Patched bionic `libc.so`, framework hook, early-boot bind mount |
@@ -185,10 +185,11 @@ same x86 container and avoiding special hardware:
   SDK and check display and camera values from an Android app process.
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
   and any camera through `--camera-spoof`.
-- [ ] **Camera IDs** — `--camera-spoof` supplies `0` and `1` for every profile by
-  default when Camera2 would return an empty list. A profile can override the
-  fallback with `camera_ids`. Runtime verification from an app UID is pending. Camera
-  characteristics and capture still depend on the base image's camera service.
+- [x] **Camera IDs on Android 13** — with `--camera-spoof`, a test app on the
+  VPS received `0` and `1` from `CameraManager.getCameraIdList()` without
+  camera permission. The fallback defaults to these IDs across the catalog
+  and can be set with `camera_ids`. Camera characteristics and capture still
+  depend on the base image's camera service.
 - [x] **App-visible arm64-only ABI list** — return `[arm64-v8a, armeabi-v7a, armeabi]`
   to app-facing `Build` APIs with no x86 entry, via a per-process ABI-decoupling layer
   that leaves the package manager's install ABI unchanged.
@@ -206,16 +207,26 @@ same x86 container and avoiding special hardware:
 - [ ] **Kernel memory view** — the reference guest reported 8,131,780 kB
   through `/proc/meminfo`. Profile RAM currently applies to
   `ActivityManager.getMemoryInfo()` in apps.
+- [x] **Catalog CPU counts** — the generated ARM `/proc/cpuinfo` has the
+  configured count for all 155 catalog entries, including the nine-core
+  Tensor G3 and ten-core Exynos 2400e. Unmapped chipsets use generic core
+  part numbers.
+- [ ] **Kernel hardware topology** — verify physical core ordering and
+  model frequency policies, thermal zones, and GPU sysfs for each chipset.
 - [ ] **Phone hardware services** — the reference guest advertised Wi-Fi,
   Bluetooth, and audio output. Android registered phone, Wi-Fi, Bluetooth,
   audio, and vibrator services. The telephony and fingerprint feature flags
-  were absent, and no fingerprint service was registered.
-  Functional behavior remains to be checked.
+  were absent, and no fingerprint service was registered. The guest had `eth0`
+  and `lo`, Wi-Fi and Bluetooth were off, the SIM state was empty, and the
+  reported mobile network type was `Unknown`. Audio policy listed a speaker
+  output. Earpiece routing and the app-facing behavior still need verification.
 - [x] **Vibrator HAL enumeration** — `--vibrator` adds the Cuttlefish
   software service. Its Android 13 Binder manager returned one vibrator
   on the VPS.
+- [x] **Vibrator framework enumeration** — Android's framework manager
+  returned ID `1` and loaded that controller's capabilities.
 - [ ] **Vibrator framework verification** — confirm
-  `Vibrator.hasVibrator()` through Android's vibrator manager.
+  `Vibrator.hasVibrator()` from a Java client.
 - [x] **Vulkan identity** — patch the vendor and device fields in
   `vulkan.pastel.so` when the profile's GPU IDs are available.
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real

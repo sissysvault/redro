@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 import contextlib
 import io
 from pathlib import Path
@@ -12,7 +13,7 @@ import redroid_identity as redro
 import gles_profile
 from memory_profile import ram_mib
 import sensor_metadata
-from arch_spoof import files as architecture_files, load_socs
+from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs
 from health_profile import patch_health_capacity
 
 
@@ -20,6 +21,28 @@ CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
 
 
 class ProfileCatalogTest(unittest.TestCase):
+    def test_cpuinfo_matches_catalog_processor_counts(self):
+        socs = load_socs(redro.SOCS)
+        for profile in redro.load_pool(CATALOG):
+            with self.subTest(profile=profile["id"]):
+                fields = gen_cpuinfo(profile, socs).splitlines()
+                processors = [int(line.split(":", 1)[1]) for line in fields
+                              if line.startswith("processor\t")]
+                self.assertEqual(processors, list(range(profile["cores"])))
+
+    def test_cpuinfo_uses_known_chipset_part_numbers(self):
+        socs = load_socs(redro.SOCS)
+        for chipset, parts in {
+            "Google Tensor G3": {"0xd4e": 1, "0xd4d": 4, "0xd46": 4},
+            " qualcomm Snapdragon 8 Gen 2 ": {"0xd4e": 1, "0xd4d": 2, "0xd47": 2, "0xd46": 3},
+            "Samsung Exynos 2400e": {"0xd82": 1, "0xd81": 5, "0xd80": 4},
+            "MediaTek Helio G99": {"0xd0b": 2, "0xd05": 6},
+        }.items():
+            with self.subTest(chipset=chipset):
+                fields = gen_cpuinfo({"chipset": chipset}, socs).splitlines()
+                self.assertEqual(Counter(line.split(":", 1)[1].strip() for line in fields
+                                         if line.startswith("CPU part\t")), parts)
+
     def test_catalog_build_and_launch(self):
         profiles = redro.load_pool(CATALOG)
         self.assertTrue(profiles)
