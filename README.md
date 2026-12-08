@@ -264,6 +264,25 @@ source at those levels. The Android 13 framework also assembled with the
 Camera2 fallback. Source and assembly checks do not establish guest runtime
 behavior on all six SDKs.
 
+## App-facing profile checks
+
+Build the test APK with a JDK and Android SDK Platform 36 and Build Tools
+36.1.0 installed. Reuse the output directory to keep the APK's signing key
+across builds.
+
+```sh
+ANDROID_SDK_ROOT=/path/to/Android/Sdk bash benchmarks/profile_probe/build.sh /tmp/redro-probe
+adb install -r /tmp/redro-probe/profile-probe.apk
+adb shell am start -W -n dev.redro.profileprobe/.ProbeActivity
+adb logcat -d -s RedroProfileProbe:I
+```
+
+Run this after the guest reaches `sys.boot_completed=1` with the display
+awake and unlocked. The latest JSON line records the app UID, camera
+permission and feature flags, Camera2 IDs, default display geometry and
+refresh modes, and `Vibrator.hasVibrator()`. Compare these values with the
+profile used to build and start the guest.
+
 ## Startup benchmarks
 
 Run each phase separately on the Docker host with Python 3:
