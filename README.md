@@ -400,6 +400,14 @@ accessible and is `null` if the file cannot be read.
 [Android memory API](https://developer.android.com/reference/android/app/ActivityManager.MemoryInfo)
 [Android StatFs API](https://developer.android.com/reference/android/os/StatFs)
 
+The `phone_hardware` object records app-visible telephony features and SIM
+state, Wi-Fi status and the active network interface, Bluetooth adapter
+availability, fingerprint feature and hardware detection, and the available
+audio output types and sample rates. The probe uses ordinary app permissions
+and leaves radio settings and audio routing alone.
+[Android telephony API](https://developer.android.com/reference/android/telephony/TelephonyManager)
+[Android audio API](https://developer.android.com/reference/android/media/AudioManager)
+
 ## Startup benchmarks
 
 Run each phase separately on the Docker host with Python 3:

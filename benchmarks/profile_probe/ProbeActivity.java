@@ -2,6 +2,7 @@ package dev.redro.profileprobe;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.bluetooth.BluetoothManager;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
@@ -9,6 +10,14 @@ import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
+import android.hardware.fingerprint.FingerprintManager;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiManager;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
@@ -23,6 +32,7 @@ import android.os.Looper;
 import android.os.Process;
 import android.os.StatFs;
 import android.os.Vibrator;
+import android.telephony.TelephonyManager;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
@@ -111,6 +121,7 @@ public final class ProbeActivity extends Activity {
             report.put("has_vibrator", vibrator != null && vibrator.hasVibrator());
             if (getIntent().getBooleanExtra("measure_hardware", false)) {
                 report.put("build_fingerprint", Build.FINGERPRINT);
+                report.put("phone_hardware", readPhoneHardware(packages));
                 report.put("battery", readBattery());
                 report.put("sensor_count", logSensors());
                 report.put("memory", readMemory());
@@ -133,6 +144,71 @@ public final class ProbeActivity extends Activity {
             Log.e(TAG, "Profile probe failed", error);
         }
         finish();
+    }
+
+    @SuppressWarnings("deprecation")
+    private JSONObject readPhoneHardware(PackageManager packages) throws JSONException {
+        JSONObject values = new JSONObject();
+        values.put("telephony_feature", packages.hasSystemFeature(PackageManager.FEATURE_TELEPHONY));
+        values.put("wifi_feature", packages.hasSystemFeature(PackageManager.FEATURE_WIFI));
+        values.put("bluetooth_feature", packages.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH));
+        values.put("bluetooth_le_feature", packages.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE));
+        values.put("fingerprint_feature", packages.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT));
+
+        TelephonyManager phone = getSystemService(TelephonyManager.class);
+        values.put("telephony_service", phone != null);
+        if (phone != null) {
+            try {
+                values.put("phone_type", phone.getPhoneType());
+                values.put("network_operator", phone.getNetworkOperator());
+                values.put("sim_state", phone.getSimState());
+            } catch (SecurityException | UnsupportedOperationException error) {
+                values.put("telephony_error", error.getClass().getSimpleName());
+            }
+        }
+
+        WifiManager wifi = getApplicationContext().getSystemService(WifiManager.class);
+        values.put("wifi_service", wifi != null);
+        if (wifi != null) {
+            values.put("wifi_enabled", wifi.isWifiEnabled());
+        }
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        Network network = connectivity != null ? connectivity.getActiveNetwork() : null;
+        values.put("active_interface", JSONObject.NULL);
+        if (network != null) {
+            LinkProperties link = connectivity.getLinkProperties(network);
+            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+            if (link != null && link.getInterfaceName() != null) {
+                values.put("active_interface", link.getInterfaceName());
+            }
+            if (capabilities != null) {
+                values.put("active_transport_wifi", capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI));
+                values.put("active_transport_cellular", capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
+                values.put("active_transport_ethernet", capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            }
+        }
+
+        BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
+        values.put("bluetooth_adapter", bluetooth != null && bluetooth.getAdapter() != null);
+        FingerprintManager fingerprint = getSystemService(FingerprintManager.class);
+        try {
+            values.put("fingerprint_hardware", fingerprint != null && fingerprint.isHardwareDetected());
+        } catch (SecurityException error) {
+            values.put("fingerprint_hardware", JSONObject.NULL);
+        }
+
+        AudioManager audio = getSystemService(AudioManager.class);
+        if (audio != null) {
+            JSONArray outputs = new JSONArray();
+            for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                JSONObject output = new JSONObject();
+                output.put("type", device.getType());
+                output.put("sample_rates_hz", new JSONArray(device.getSampleRates()));
+                outputs.put(output);
+            }
+            values.put("audio_outputs", outputs);
+        }
+        return values;
     }
 
     private JSONObject readMemory() throws JSONException {
