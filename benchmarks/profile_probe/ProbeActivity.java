@@ -46,7 +46,11 @@ public final class ProbeActivity extends Activity {
                 report.put("height", metrics.heightPixels);
                 report.put("density_dpi", metrics.densityDpi);
                 report.put("refresh_hz", display.getRefreshRate());
-                report.put("active_mode_hz", display.getMode().getRefreshRate());
+                Display.Mode activeMode = display.getMode();
+                report.put("active_mode_hz", activeMode.getRefreshRate());
+                if (Build.VERSION.SDK_INT >= 34) {
+                    report.put("active_mode_hdr_types", new JSONArray(activeMode.getSupportedHdrTypes()));
+                }
                 JSONArray supportedRates = new JSONArray();
                 for (float rate : display.getSupportedRefreshRates()) {
                     supportedRates.put(rate);

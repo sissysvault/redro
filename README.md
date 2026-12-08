@@ -175,6 +175,8 @@ same x86 container and avoiding special hardware:
 - [x] **Profile refresh mode lists** — accept a per-profile list for the default
   display's Java APIs. The generated methods assemble at all six catalog SDK
   levels and passed an Android 13 runtime test with simulated display modes.
+- [x] **HDR in profile refresh modes** — the Android 14 mode patch retained the
+  base mode's HDR types for both active and supported modes in a DEX fixture.
 - [x] **Profile battery capacity** — use `battery_mah` for design capacity
   and full charge, and calculate the charge counter at the simulated 85% level.
   The bundled health service and simulated power-supply files use the same
@@ -281,8 +283,9 @@ adb logcat -d -s RedroProfileProbe:I
 Run this after the guest reaches `sys.boot_completed=1` with the display
 awake and unlocked. The latest JSON line records the app UID, camera
 permission and feature flags, Camera2 IDs, default display geometry and
-refresh modes, and `Vibrator.hasVibrator()`. Compare these values with the
-profile used to build and start the guest.
+refresh modes, and `Vibrator.hasVibrator()`. On Android 14 and later it also
+records the active mode's HDR types. Compare these values with the profile used
+to build and start the guest.
 
 ## Startup benchmarks
 
