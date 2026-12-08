@@ -194,10 +194,11 @@ same x86 container and avoiding special hardware:
   physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
-- [x] **Android 14 profile boot in an isolated VM** — the stock Redroid Android
-  14 root filesystem built with the Galaxy S24 Ultra profile reached
-  `sys.boot_completed=1` using a separate Linux kernel with IPv4 and IPv6
-  filter and mangle modules loaded.
+- [x] **Android 14 profile boot and app verification** — the stock Redroid
+  Android 14 root filesystem built with the Galaxy S24 Ultra profile reached
+  `sys.boot_completed=1` in a VM with IPv4 and IPv6 filter and mangle modules
+  loaded. The benchmark APK confirmed camera enumeration, display geometry and
+  refresh modes, and GLES vendor and renderer from an ordinary app process.
 - [x] **Android 12L framework assembly** — rebuilt Google's SDK 32 x86-64
   test framework with the refresh, camera, memory, and ABI patches. Android
   12L still requires a compatible Docker base for launch.
@@ -264,8 +265,9 @@ same x86 container and avoiding special hardware:
   Nord 3 and OnePlus 13 images built with x86 and x86-64 ANGLE and SwiftShader
   patches. Native fixtures verified the patched ANGLE vendor and renderer
   queries on both bases.
-- [ ] **GLES coverage across base versions** — verify the patched libraries
-  in Android 14 and 15 guest GLES contexts and add coverage for other bases.
+- [ ] **GLES coverage across base versions** — the Android 14 Galaxy S24 Ultra
+  guest reported `Qualcomm` and `Adreno 750` from a GLES context. Android 15
+  and other base versions still need guest-context checks.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the
@@ -374,6 +376,14 @@ The probe creates a 1 × 1 offscreen EGL surface and queries GLES for the
 vendor, renderer, and version. The report includes the app process bitness
 and the stage and error code if a graphics query fails.
 [Android EGL14 API](https://developer.android.com/reference/android/opengl/EGL14)
+
+The Android 14 Galaxy S24 Ultra VM used the profile's 15 FPS renderer setting.
+An app process with UID 10087 and no camera permission saw IDs `0` and `1`
+and all three camera feature flags. Its default display was on at 1440 × 3120
+and 560 dpi, with 120 Hz active and rates of 10, 24, 30, 48, 60, 80, and 120 Hz
+in both supported-rate queries. The 64-bit GLES context reported `Qualcomm`
+and `Adreno 750`. Android's app memory API reported 12 GiB total and
+advertised, while `/proc/meminfo` reported 3,477,316 KiB.
 
 To compare calibration data from a physical device and a guest, build and run
 the same APK on both with the hardware extra. Run it again later for another
