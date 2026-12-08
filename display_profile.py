@@ -42,7 +42,18 @@ def _wrappers(refresh_hz, rates, declarations, api):
     active_rate = refresh_rate_bits(refresh_hz)
     rate_words = "\n".join(f"        0x{refresh_rate_bits(rate):08x}" for rate in rates)
     constructor = f"    invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V"
-    if api >= 34:
+    if api >= 35:
+        # The platform models the display's vsync separately from refresh rate.
+        constructor = f"""    invoke-virtual {{p0}}, {MODE}->getVsyncRate()F
+    move-result v5
+    invoke-virtual {{p0}}, {MODE}->isSynthetic()Z
+    move-result v6
+    const/4 v7, 0x0
+    new-array v7, v7, [F
+    invoke-virtual {{p0}}, {MODE}->getSupportedHdrTypes()[I
+    move-result-object v8
+    invoke-direct/range {{v0 .. v8}}, {MODE}-><init>(IIIFFZ[F[I)V"""
+    elif api >= 34:
         # Keep the base mode's HDR types. The simulated rates do not carry
         # a guarantee that the compositor can switch between them seamlessly.
         constructor = f"""    const/4 v5, 0x0
@@ -191,7 +202,7 @@ def _wrappers(refresh_hz, rates, declarations, api):
 .end method
 
 .method private static redroModeWithRefreshRate({MODE}IF){MODE}
-    .locals 7
+    .locals {9 if api >= 35 else 7}
     move v1, p1
     invoke-virtual {{p0}}, {MODE}->getPhysicalWidth()I
     move-result v2

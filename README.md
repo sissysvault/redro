@@ -194,6 +194,10 @@ same x86 container and avoiding special hardware:
 - [x] **Android 14 framework assembly** — the refresh, camera, and memory
   patches assembled together against the stock Redroid Android 14 framework
   with smali and baksmali 3.0.9.
+- [x] **Android 15 framework assembly** — the refresh, camera, memory,
+  and ABI patches rebuilt the stock SDK 35 framework with standalone
+  DEX files. The build verifies that rebuilt DEX files retain their
+  original class inventories. [Android DEX format](https://source.android.com/docs/core/runtime/dex-format)
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
   and any camera through `--camera-spoof`.
 - [x] **Camera IDs on Android 13** — with `--camera-spoof`, a test app on the
@@ -245,11 +249,12 @@ same x86 container and avoiding special hardware:
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real
   32-bit and 64-bit GLES contexts report `ARM` and `Mali-G710` with the Pixel 7
   profile. Redro patches the supported libraries by digest.
-- [x] **Graphics identity in the stock Android 14 build** — a OnePlus Nord 3
-  image built with both x86 and x86-64 ANGLE and SwiftShader patches. Native
-  fixtures verified the patched ANGLE vendor and renderer queries.
+- [x] **Graphics identity in stock Android 14 and 15 builds** — OnePlus
+  Nord 3 and OnePlus 13 images built with x86 and x86-64 ANGLE and SwiftShader
+  patches. Native fixtures verified the patched ANGLE vendor and renderer
+  queries on both bases.
 - [ ] **GLES coverage across base versions** — verify the patched libraries
-  in Android 14 guest GLES contexts and add coverage for other bases.
+  in Android 14 and 15 guest GLES contexts and add coverage for other bases.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the
@@ -286,6 +291,9 @@ float precision. The renderer rate `render_fps` uses whole frames per second.
 Additional advertised modes are available in Java queries. Mode
 switching and frame cadence are controlled by the compositor. On Android 14
 and later, the reported modes retain the base mode's supported HDR types.
+On Android 15 and later, they also retain the base mode's separate vsync rate
+and synthetic-mode status.
+[Android Display.Mode source](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r5/core/java/android/view/Display.java)
 
 The Pixel 6, Pixel 7, and Pixel 7a profiles advertise 60 and 90 Hz. The
 standalone Pixel 7 Pro profile advertises 60 and 120 Hz. These profiles set

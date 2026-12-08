@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import redroid_identity as redro
@@ -156,9 +157,15 @@ class ProfileCatalogTest(unittest.TestCase):
                     display.write_text(original)
                     patch_display_smali(display, 120, [60, 120], api=sdk)
                     patched = display.read_text()
-                    if sdk >= 34:
+                    if sdk >= 35:
+                        self.assertIn("->getVsyncRate()F", patched)
+                        self.assertIn("->isSynthetic()Z", patched)
+                        self.assertIn("->getSupportedHdrTypes()[I", patched)
+                        self.assertIn("-><init>(IIIFFZ[F[I)V", patched)
+                    elif sdk >= 34:
                         self.assertIn("->getSupportedHdrTypes()[I", patched)
                         self.assertIn("-><init>(IIIF[F[I)V", patched)
+                        self.assertNotIn("->getVsyncRate()F", patched)
                     else:
                         self.assertNotIn("->getSupportedHdrTypes()[I", patched)
                         self.assertIn("-><init>(IIIF)V", patched)
@@ -200,6 +207,45 @@ class ProfileCatalogTest(unittest.TestCase):
             ["java", "-jar", "/tmp/build tools/baksmali.jar", "list", "classes", "framework.dex"],
             check=True, capture_output=True, text=True,
         )
+
+    def test_android_15_rebuild_uses_standalone_dex_and_checks_classes(self):
+        descriptor = "Landroid/hardware/camera2/CameraManager;"
+        original = "dex\n039\0fixture".encode()
+        for rebuilt in (descriptor, "Lexample/MissingCameraManager;"):
+            def run(args):
+                output = ""
+                if args[:3] == ["baksmali", "list", "classes"]:
+                    output = rebuilt if args[-1].endswith(".patched.dex") else descriptor
+                elif args[:2] == ["baksmali", "disassemble"]:
+                    self.assertEqual(args[2:4], ["-a", "35"])
+                    target = Path(args[-1], "android/hardware/camera2/CameraManager.smali")
+                    target.parent.mkdir(parents=True)
+                    target.touch()
+                else:
+                    self.assertEqual(args[:5], ["smali", "assemble", "-a", "34", "-o"])
+                    Path(args[5]).write_bytes(original + b"patched")
+                return subprocess.CompletedProcess(args, 0, output, "")
+
+            with (
+                self.subTest(rebuilt=rebuilt),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(redro.abi_framework, "_run", side_effect=run),
+                patch.object(redro.abi_framework, "patch_camera_manager_smali"),
+            ):
+                jar = Path(directory, "framework.jar")
+                with zipfile.ZipFile(jar, "w") as archive:
+                    archive.writestr("classes.dex", original)
+                if rebuilt == descriptor:
+                    redro.abi_framework.patch_framework_jar(jar, api=35, architecture=False,
+                                                            camera_ids=("0", "1"))
+                    expected = original + b"patched"
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "changed its classes"):
+                        redro.abi_framework.patch_framework_jar(jar, api=35, architecture=False,
+                                                                camera_ids=("0", "1"))
+                    expected = original
+                with zipfile.ZipFile(jar) as archive:
+                    self.assertEqual(archive.read("classes.dex"), expected)
 
     def test_battery_profile_values_reach_health_hal_and_power_supply(self):
         profile = redro.load_pool(CATALOG)[0]

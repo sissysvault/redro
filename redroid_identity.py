@@ -562,12 +562,15 @@ CAMERA_ASSETS = {
 }
 
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
-GLES_FILES = ["vendor/lib64/egl/libGLESv2_angle.so", "vendor/lib/egl/libGLESv2_angle.so"]
-# The Android 14 SwiftShader builds load the IDs from rodata and store the
+GLES_FILES = ["vendor/lib64/egl/libGLESv2_angle.so", "vendor/lib/egl/libGLESv2_angle.so",
+              "system/lib64/libGLESv2_angle.so", "system/lib/libGLESv2_angle.so"]
+# Newer SwiftShader builds load the IDs from rodata and store the
 # device type separately. Offsets point to the IDs and the store's immediate.
 SWIFTSHADER_SPLIT_PROPERTIES = {
     "940f12a2692cffd3d75fe02b43a3618cc777619c86628950e0309ea6edfa02ca": (0xCB4F8, 0x61EC7D),
     "4c7aa93ce19a6c44949734503f0f13a7688024f74ee9e4f93f967d5e512c5553": (0xC8718, 0x659979),
+    "ffd5047931afda41fe0bbae1c6ac18fd0b6ac81b4a7052d9c5149fbd6d2605ef": (0x102DB8, 0x79D97D),
+    "376109c0b25e1f02d59c8670935f0f45266d673264333b1d2eb98adde99184db": (0xEE18, 0x73568C),
 }
 
 

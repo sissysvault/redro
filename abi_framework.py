@@ -180,6 +180,7 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
             infos = source.infolist()
             entries = {info.filename: source.read(info.filename) for info in infos}
         patches = {}
+        original_classes = {}
         pending = {}
         if architecture:
             pending["Landroid/app/ActivityThread;"] = (
@@ -199,9 +200,13 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
             for name, data in entries.items():
                 if not re.fullmatch(r"classes\d*\.dex", name):
                     continue
+                if data.startswith(b"dex\n") and data[4:7] >= b"041":
+                    raise RuntimeError(f"{name} uses the DEX container format, which the "
+                                       "framework patcher cannot safely rebuild")
                 dex = Path(root, name)
                 dex.write_bytes(data)
                 classes = set(_run(["baksmali", "list", "classes", str(dex)]).stdout.splitlines())
+                original_classes[name] = classes
                 for descriptor in tuple(pending):
                     if descriptor in classes:
                         patches.setdefault(name, []).append(pending.pop(descriptor))
@@ -221,10 +226,18 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
                 if not class_path.is_file():
                     raise RuntimeError(f"{class_name} was not found in {dex_name}")
                 patcher(class_path)
-            result = _run(["smali", "assemble", "-a", str(api), "-o", output_dex, smali_dir])
+            # Smali 3.0.9 emits a version-041 magic with a standalone header
+            # at API 35. Assemble standalone framework DEX with the API 34 writer.
+            result = _run(["smali", "assemble", "-a", str(min(api, 34)),
+                           "-o", output_dex, smali_dir])
             if not os.path.isfile(output_dex):
                 detail = result.stderr[-1500:].strip()
                 raise RuntimeError("smali did not create the assembled DEX" + (f":\n{detail}" if detail else ""))
+            rebuilt_classes = set(_run(["baksmali", "list", "classes", output_dex]).stdout.splitlines())
+            if rebuilt_classes != original_classes[dex_name]:
+                missing = len(original_classes[dex_name] - rebuilt_classes)
+                added = len(rebuilt_classes - original_classes[dex_name])
+                raise RuntimeError(f"Rebuilt {dex_name} changed its classes ({missing} missing, {added} added)")
             with open(output_dex, "rb") as out:
                 patched[dex_name] = out.read()
 
