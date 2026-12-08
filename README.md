@@ -213,6 +213,10 @@ same x86 container and avoiding special hardware:
   and ABI patches rebuilt the stock SDK 35 framework with standalone
   DEX files. The build verifies that rebuilt DEX files retain their
   original class inventories. [Android DEX format](https://source.android.com/docs/core/runtime/dex-format)
+- [x] **Android 15 profile boot and app verification** — the stock Redroid
+  Android 15 root filesystem built with the OnePlus 13 profile reached
+  `sys.boot_completed=1` in the isolated VM. The app verified camera IDs,
+  display geometry and refresh modes, frame cadence, and GLES identity.
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
   and any camera through `--camera-spoof`.
 - [x] **Camera IDs on Android 13** — with `--camera-spoof`, a test app on the
@@ -268,9 +272,10 @@ same x86 container and avoiding special hardware:
   Nord 3 and OnePlus 13 images built with x86 and x86-64 ANGLE and SwiftShader
   patches. Native fixtures verified the patched ANGLE vendor and renderer
   queries on both bases.
-- [ ] **GLES coverage across base versions** — the Android 14 Galaxy S24 Ultra
-  guest reported `Qualcomm` and `Adreno 750` from a GLES context. Android 15
-  and other base versions still need guest-context checks.
+- [ ] **GLES coverage across base versions** — ordinary apps in the Android
+  14 and 15 reference guests reported their configured Qualcomm GPU identity
+  from a real GLES context. Other catalog SDK levels and GPU families still
+  need coverage.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the
@@ -397,6 +402,14 @@ reported the same 120 Hz mode. It also saw Wi-Fi and a Bluetooth adapter, with
 Wi-Fi off in the isolated guest. It reported no telephony feature, Bluetooth
 LE feature, or fingerprint hardware. Audio exposed a speaker output without
 an explicit sample rate list. This run used the base image's hardware services.
+
+The Android 15 OnePlus 13 VM used the same 15 FPS setting. Its ordinary app
+process saw camera IDs `0` and `1` and all three camera feature flags with no
+camera permission. It reported an active 1440 × 3168 display at 560 dpi, with
+120 Hz active and 60, 90, and 120 Hz in both supported-rate queries. The
+focused app measured 30 intervals of 66.7 ms and its 64-bit GLES context
+reported `Qualcomm` and `Adreno 830`. The isolated test kernel needed loop
+and device-mapper support for the base image's packaged APEX files.
 
 To compare calibration data from a physical device and a guest, build and run
 the same APK on both with the hardware extra. Run it again later for another
