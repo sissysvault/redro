@@ -20,6 +20,8 @@
   "gpu_vendor_id": "0x13B5",
   "gpu_device_id": "0x92020010",
   "opengles_version": 196610,
+  "battery_mah": 4614,
+  "ram_mb": 8192,
   "sensor_metadata": {
     "accelerometer": {
       "name": "BMI160 Accelerometer",
