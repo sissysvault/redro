@@ -273,6 +273,14 @@ one rate. Additional advertised modes are available in Java queries. Mode
 switching and frame cadence are controlled by the compositor. On Android 14
 and later, the reported modes retain the base mode's supported HDR types.
 
+The Pixel 6, Pixel 7, and Pixel 7a profiles advertise 60 and 90 Hz. The
+standalone Pixel 7 Pro profile advertises 60 and 120 Hz. These profiles set
+the renderer to 15 FPS and use sensor names and vendors reported by physical
+handsets. [Pixel 6](https://www.deviceinfo.app/devices/google/pixel-6/)
+· [Pixel 7](https://www.deviceinfo.app/devices/google/pixel-7/)
+· [Pixel 7a](https://www.deviceinfo.app/devices/google/pixel-7a/)
+· [Pixel 7 Pro](https://www.deviceinfo.app/devices/google/pixel-7-pro/)
+
 The catalog spans SDK 27, 30, 32, 33, 34, and 35. The Camera2 enumeration and
 display method signatures used by these patches were checked against AOSP
 source at those levels. The Android 13 framework also assembled with the

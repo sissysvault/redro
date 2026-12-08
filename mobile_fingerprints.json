@@ -583,6 +583,43 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G710",
     "chipset": "Google Tensor G2",
+    "refresh_hz": 90,
+    "supported_refresh_hz": [
+      60,
+      90
+    ],
+    "render_fps": 15,
+    "sensor_metadata": {
+      "accelerometer": {
+        "name": "LSM6DSV Accelerometer",
+        "vendor": "STMicro"
+      },
+      "gyroscope": {
+        "name": "LSM6DSV Gyroscope",
+        "vendor": "STMicro"
+      },
+      "magnetometer": {
+        "name": "MMC56X3X Magnetometer",
+        "vendor": "MEMSIC"
+      },
+      "light": {
+        "name": "TMD3719 Ambient Light",
+        "vendor": "AMS"
+      },
+      "proximity": {
+        "name": "TMD3719 Proximity (wake-up)",
+        "vendor": "AMS"
+      },
+      "pressure": {
+        "name": "ICP20100 Pressure Sensor",
+        "vendor": "InvenSense"
+      }
+    },
+    "sensors_disabled": [
+      "relative_humidity",
+      "hinge_angle",
+      "ambient_temperature"
+    ],
     "supported_android_versions": [
       13,
       14,
@@ -611,6 +648,43 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G710",
     "chipset": "Google Tensor G2",
+    "refresh_hz": 90,
+    "supported_refresh_hz": [
+      60,
+      90
+    ],
+    "render_fps": 15,
+    "sensor_metadata": {
+      "accelerometer": {
+        "name": "LSM6DSV Accelerometer",
+        "vendor": "STMicro"
+      },
+      "gyroscope": {
+        "name": "LSM6DSV Gyroscope",
+        "vendor": "STMicro"
+      },
+      "magnetometer": {
+        "name": "MMC56X3X Magnetometer",
+        "vendor": "MEMSIC"
+      },
+      "light": {
+        "name": "TMD3719 Ambient Light",
+        "vendor": "AMS"
+      },
+      "proximity": {
+        "name": "TMD3719 Proximity (wake-up)",
+        "vendor": "AMS"
+      },
+      "pressure": {
+        "name": "ICP20100 Pressure Sensor",
+        "vendor": "InvenSense"
+      }
+    },
+    "sensors_disabled": [
+      "relative_humidity",
+      "hinge_angle",
+      "ambient_temperature"
+    ],
     "supported_android_versions": [
       13,
       14,
@@ -721,6 +795,43 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G78",
     "chipset": "Google Tensor G1",
+    "refresh_hz": 90,
+    "supported_refresh_hz": [
+      60,
+      90
+    ],
+    "render_fps": 15,
+    "sensor_metadata": {
+      "accelerometer": {
+        "name": "LSM6DSR Accelerometer",
+        "vendor": "STMicro"
+      },
+      "gyroscope": {
+        "name": "LSM6DSR Gyroscope",
+        "vendor": "STMicro"
+      },
+      "magnetometer": {
+        "name": "MMC56X3X Magnetometer",
+        "vendor": "MEMSIC"
+      },
+      "light": {
+        "name": "TMD3719 Ambient Light",
+        "vendor": "AMS"
+      },
+      "proximity": {
+        "name": "TMD3719 Proximity (wake-up)",
+        "vendor": "AMS"
+      },
+      "pressure": {
+        "name": "ICP10101 Pressure Sensor",
+        "vendor": "InvenSense"
+      }
+    },
+    "sensors_disabled": [
+      "relative_humidity",
+      "hinge_angle",
+      "ambient_temperature"
+    ],
     "supported_android_versions": [
       12,
       13,
