@@ -181,6 +181,9 @@ same x86 container and avoiding special hardware:
 - [x] **Profile refresh mode lists** — accept a per-profile list for the default
   display's Java APIs. The generated methods assemble at all six catalog SDK
   levels and passed an Android 13 runtime test with simulated display modes.
+- [x] **Independent display reporting and frame cadence on Android 14** — the
+  Galaxy S24 Ultra probe reported 120 Hz while receiving frame callbacks at
+  approximately 15 FPS in the isolated guest.
 - [x] **HDR in profile refresh modes** — the Android 14 mode patch retained the
   base mode's HDR types for both active and supported modes in a DEX fixture.
 - [x] **Profile battery capacity** — use `battery_mah` for design capacity
@@ -387,12 +390,13 @@ in both supported-rate queries. The 64-bit GLES context reported `Qualcomm`
 and `Adreno 750`. Android's app memory API reported 12 GiB total and
 advertised, while `/proc/meminfo` reported 3,477,316 KiB.
 
-The follow-up Android 14 run confirmed the same camera, display, and GLES
-values and measured zero frame intervals before the sampling timeout. Its
-app report showed Wi-Fi and a Bluetooth adapter, with Wi-Fi off in the
-isolated guest. It reported no telephony feature, Bluetooth LE feature, or
-fingerprint hardware. Audio exposed a speaker output without an explicit sample
-rate list. This run used the base image's hardware services.
+With the visible probe window focused, the Android 14 app received 31 frame
+callbacks. The median and longest of the 30 intervals were both 66.7 ms,
+consistent with the configured 15 FPS cadence. The app's display queries
+reported the same 120 Hz mode. It also saw Wi-Fi and a Bluetooth adapter, with
+Wi-Fi off in the isolated guest. It reported no telephony feature, Bluetooth
+LE feature, or fingerprint hardware. Audio exposed a speaker output without
+an explicit sample rate list. This run used the base image's hardware services.
 
 To compare calibration data from a physical device and a guest, build and run
 the same APK on both with the hardware extra. Run it again later for another
