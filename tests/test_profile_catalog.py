@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import redroid_identity as redro
 import gles_profile
+from display_profile import METHODS as DISPLAY_METHODS, patch_display_smali
 from memory_profile import ram_mib
 import sensor_metadata
 from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs
@@ -122,6 +123,23 @@ class ProfileCatalogTest(unittest.TestCase):
         imported = redro._from_mfp(source)
         for key in ("refresh_hz", "supported_refresh_hz", "render_fps"):
             self.assertEqual(imported[key], profile[key])
+
+    def test_display_mode_patch_preserves_hdr_on_supported_sdks(self):
+        original = "".join(f".method public {name}(){result}\n.end method\n"
+                           for name, result in DISPLAY_METHODS.items())
+        with tempfile.TemporaryDirectory() as temp:
+            display = Path(temp, "Display.smali")
+            for sdk in (27, 30, 32, 33, 34, 35):
+                with self.subTest(sdk=sdk):
+                    display.write_text(original)
+                    patch_display_smali(display, 120, [60, 120], api=sdk)
+                    patched = display.read_text()
+                    if sdk >= 34:
+                        self.assertIn("->getSupportedHdrTypes()[I", patched)
+                        self.assertIn("-><init>(IIIF[F[I)V", patched)
+                    else:
+                        self.assertNotIn("->getSupportedHdrTypes()[I", patched)
+                        self.assertIn("-><init>(IIIF)V", patched)
 
     def test_battery_profile_values_reach_health_hal_and_power_supply(self):
         profile = redro.load_pool(CATALOG)[0]

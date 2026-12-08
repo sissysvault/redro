@@ -256,7 +256,8 @@ callbacks, and system services use the actual renderer rate.
 [60, 90]` and `"render_fps": 15` to report 60 and 90 Hz modes at the active
 display's resolution, with 90 Hz active. A profile with only `refresh_hz` reports
 one rate. Additional advertised modes are available in Java queries. Mode
-switching and frame cadence are controlled by the compositor.
+switching and frame cadence are controlled by the compositor. On Android 14
+and later, the reported modes retain the base mode's supported HDR types.
 
 The catalog spans SDK 27, 30, 32, 33, 34, and 35. The Camera2 enumeration and
 display method signatures used by these patches were checked against AOSP

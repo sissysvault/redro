@@ -14,7 +14,7 @@ METHODS = {
 }
 
 
-def patch_display_smali(path, refresh_hz, supported_refresh_hz=None):
+def patch_display_smali(path, refresh_hz, supported_refresh_hz=None, *, api=33):
     text = path.read_text()
     if "redroProfileRefreshRate()I" in text:
         raise RuntimeError("Display refresh reporting is already patched. Use an unpatched base image.")
@@ -29,13 +29,22 @@ def patch_display_smali(path, refresh_hz, supported_refresh_hz=None):
         if count != 1:
             raise RuntimeError(f"Expected exactly one public Display.{name}() in framework.jar")
     rates = supported_refresh_hz if supported_refresh_hz is not None else [refresh_hz]
-    wrappers = _wrappers(refresh_hz, rates, declarations)
+    wrappers = _wrappers(refresh_hz, rates, declarations, api)
     path.write_text(text.rstrip() + "\n\n" + wrappers.strip() + "\n")
 
 
-def _wrappers(refresh_hz, rates, declarations):
+def _wrappers(refresh_hz, rates, declarations, api):
     # DEX array payloads store the float representation as raw 32-bit words.
     rate_words = "\n".join(f"        0x{struct.pack('>f', rate).hex()}" for rate in rates)
+    constructor = f"    invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V"
+    if api >= 34:
+        # Keep the base mode's HDR types. The simulated rates do not carry
+        # a guarantee that the compositor can switch between them seamlessly.
+        constructor = f"""    const/4 v5, 0x0
+    new-array v5, v5, [F
+    invoke-virtual {{p0}}, {MODE}->getSupportedHdrTypes()[I
+    move-result-object v6
+    invoke-direct/range {{v0 .. v6}}, {MODE}-><init>(IIIF[F[I)V"""
     return f"""
 .method private redroProfileRefreshRate()I
     .locals 2
@@ -174,7 +183,7 @@ def _wrappers(refresh_hz, rates, declarations):
 .end method
 
 .method private static redroModeWithRefreshRate({MODE}IF){MODE}
-    .locals 5
+    .locals 7
     move v1, p1
     invoke-virtual {{p0}}, {MODE}->getPhysicalWidth()I
     move-result v2
@@ -182,7 +191,7 @@ def _wrappers(refresh_hz, rates, declarations):
     move-result v3
     move v4, p2
     new-instance v0, {MODE}
-    invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V
+{constructor}
     return-object v0
 .end method
 """

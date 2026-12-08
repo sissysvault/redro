@@ -178,7 +178,7 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
         if refresh_hz is not None:
             pending[DISPLAY] = ("android/view/Display.smali",
                                 partial(patch_display_smali, refresh_hz=refresh_hz,
-                                        supported_refresh_hz=supported_refresh_hz))
+                                        supported_refresh_hz=supported_refresh_hz, api=api))
         if camera_ids:
             pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
                                        partial(patch_camera_manager_smali, camera_ids=camera_ids))
