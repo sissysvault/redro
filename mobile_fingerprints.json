@@ -527,6 +527,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 730",
     "chipset": "Snapdragon 8 Gen 1",
+    "refresh_hz": 120,
+    "supported_refresh_hz": [24, 30, 40, 60, 90, 120],
+    "render_fps": 15,
     "supported_android_versions": [
       12,
       13,
@@ -1548,6 +1551,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 506",
     "chipset": "Snapdragon 625",
+    "refresh_hz": 60,
+    "supported_refresh_hz": [60],
+    "render_fps": 15,
     "supported_android_versions": [
       8
     ]
@@ -1573,6 +1579,9 @@
     "webgl_vendor": "Imagination Technologies",
     "webgl_renderer": "PowerVR Rogue GE8320",
     "chipset": "MediaTek Helio G25",
+    "refresh_hz": 60,
+    "supported_refresh_hz": [60],
+    "render_fps": 15,
     "supported_android_versions": [
       10,
       11
@@ -1626,6 +1635,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 730",
     "chipset": "Snapdragon 8+ Gen 1",
+    "refresh_hz": 120,
+    "supported_refresh_hz": [30, 60, 90, 120],
+    "render_fps": 15,
     "supported_android_versions": [
       12,
       13
@@ -1703,6 +1715,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 610",
     "chipset": "Snapdragon 680 4G",
+    "refresh_hz": 90,
+    "supported_refresh_hz": [60, 90],
+    "render_fps": 15,
     "supported_android_versions": [
       11,
       12,
@@ -2308,6 +2323,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 660",
     "chipset": "Snapdragon 888+",
+    "refresh_hz": 144,
+    "supported_refresh_hz": [48, 60, 90, 120, 144],
+    "render_fps": 15,
     "supported_android_versions": [
       12,
       13
@@ -2359,6 +2377,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 650",
     "chipset": "Snapdragon 865 5G",
+    "refresh_hz": 120,
+    "supported_refresh_hz": [60, 120],
+    "render_fps": 15,
     "supported_android_versions": [
       11,
       12,
