@@ -152,11 +152,21 @@ def _patch_activity_thread_smali(path):
 
 
 def _run(args):
+    tool, action = args[:2]
+    jar = os.environ.get(f"REDRO_{tool.upper()}_JAR")
+    command = ["java", "-jar", jar, *args[1:]] if jar else args
     try:
-        return subprocess.run(args, check=True, capture_output=True, text=True)
+        return subprocess.run(command, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as error:
         detail = (error.stderr or error.stdout or "").strip()
-        message = f"{args[0]} {args[1]} failed with status {error.returncode}"
+        if ("ArrayIndexOutOfBoundsException" in detail
+                and "HiddenApiRestriction.getAllFlags" in detail):
+            raise RuntimeError(
+                f"{tool} could not read the Android framework's hidden API flags. "
+                "Use a matching smali and baksmali release such as 3.0.9, "
+                "or set REDRO_SMALI_JAR and REDRO_BAKSMALI_JAR to its executable JARs."
+            ) from error
+        message = f"{tool} {action} failed with status {error.returncode}"
         raise RuntimeError(f"{message}:\n{detail[-2000:]}" if detail else message) from error
 
 

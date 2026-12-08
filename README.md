@@ -185,6 +185,9 @@ same x86 container and avoiding special hardware:
   physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
+- [x] **Android 14 framework assembly** — the refresh, camera, and memory
+  patches assembled together against the stock Redroid Android 14 framework
+  with smali and baksmali 3.0.9.
 - [x] **Camera presence** — `PackageManager.hasSystemFeature()` reports rear, front,
   and any camera through `--camera-spoof`.
 - [x] **Camera IDs on Android 13** — with `--camera-spoof`, a test app on the
@@ -247,9 +250,14 @@ same x86 container and avoiding special hardware:
   Android ID appears; the base image must include GMS and reach a validated network.
 
 Display refresh, camera ID enumeration, and app memory use `baksmali` and
-`smali` at build time. Redro finds the affected classes in the selected base image's
-framework DEX files. Use a base with the same Android SDK as the selected
-profile. Display reporting covers `Display.getRefreshRate()`, the active mode,
+`smali` at build time. Redro finds the affected classes in the selected base
+image's framework DEX files. Some Android 14 and later framework files use
+hidden API flags that smali 2.5 cannot read. Use a matching newer pair on `PATH`,
+or set `REDRO_SMALI_JAR` and `REDRO_BAKSMALI_JAR` to executable (fat) JARs
+from a release such as [smali 3.0.9](https://github.com/baksmali/smali/releases/tag/3.0.9).
+
+Use a base with the same Android SDK as the selected profile. Display
+reporting covers `Display.getRefreshRate()`, the active mode,
 and supported mode queries from application UIDs. The compositor, native frame
 callbacks, and system services use the actual renderer rate.
 

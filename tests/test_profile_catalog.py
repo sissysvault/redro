@@ -141,6 +141,17 @@ class ProfileCatalogTest(unittest.TestCase):
                         self.assertNotIn("->getSupportedHdrTypes()[I", patched)
                         self.assertIn("-><init>(IIIF)V", patched)
 
+    def test_framework_tool_accepts_configured_executable_jar(self):
+        with (
+            patch.dict(redro.os.environ, {"REDRO_BAKSMALI_JAR": "/tmp/build tools/baksmali.jar"}),
+            patch.object(redro.abi_framework.subprocess, "run") as run,
+        ):
+            redro.abi_framework._run(["baksmali", "list", "classes", "framework.dex"])
+        run.assert_called_once_with(
+            ["java", "-jar", "/tmp/build tools/baksmali.jar", "list", "classes", "framework.dex"],
+            check=True, capture_output=True, text=True,
+        )
+
     def test_battery_profile_values_reach_health_hal_and_power_supply(self):
         profile = redro.load_pool(CATALOG)[0]
         profile["battery_mah"] = 4_355
