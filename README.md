@@ -191,6 +191,10 @@ same x86 container and avoiding special hardware:
   physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
+- [x] **Android 14 profile boot in an isolated VM** — the stock Redroid Android
+  14 root filesystem built with the Galaxy S24 Ultra profile reached
+  `sys.boot_completed=1` using a separate Linux kernel with IPv4 and IPv6
+  filter and mangle modules loaded.
 - [x] **Android 12L framework assembly** — rebuilt Google's SDK 32 x86-64
   test framework with the refresh, camera, memory, and ABI patches. Android
   12L still requires a compatible Docker base for launch.
