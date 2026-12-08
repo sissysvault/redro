@@ -358,8 +358,10 @@ adb shell am start -W -n dev.redro.profileprobe/.ProbeActivity --ez measure_fram
 The report adds the sample count, median interval, and longest interval between
 Choreographer frame timestamps alongside the advertised refresh rate. A complete
 sample contains 30 intervals. A timeout or loss of focus reports any intervals
-collected so far. These intervals measure app callback timing under the current
-guest load. [Android Choreographer API](https://developer.android.com/reference/android/view/Choreographer.FrameCallback)
+collected so far. The probe draws a blue window and reports whether it acquired
+window focus and how many callbacks arrived. These intervals measure app
+callback timing under the current guest load.
+[Android Choreographer API](https://developer.android.com/reference/android/view/Choreographer.FrameCallback)
 
 The existing Android 13 Pixel 7 benchmark guest reported 15 Hz and completed a
 30-interval sample. Both the median and longest intervals were 66.7 ms. This
@@ -384,6 +386,13 @@ and 560 dpi, with 120 Hz active and rates of 10, 24, 30, 48, 60, 80, and 120 Hz
 in both supported-rate queries. The 64-bit GLES context reported `Qualcomm`
 and `Adreno 750`. Android's app memory API reported 12 GiB total and
 advertised, while `/proc/meminfo` reported 3,477,316 KiB.
+
+The follow-up Android 14 run confirmed the same camera, display, and GLES
+values and measured zero frame intervals before the sampling timeout. Its
+app report showed Wi-Fi and a Bluetooth adapter, with Wi-Fi off in the
+isolated guest. It reported no telephony feature, Bluetooth LE feature, or
+fingerprint hardware. Audio exposed a speaker output without an explicit sample
+rate list. This run used the base image's hardware services.
 
 To compare calibration data from a physical device and a guest, build and run
 the same APK on both with the hardware extra. Run it again later for another

@@ -37,6 +37,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.Display;
+import android.view.View;
 import android.view.WindowManager;
 import java.io.BufferedReader;
 import java.io.FileReader;
@@ -69,6 +70,7 @@ public final class ProbeActivity extends Activity {
     private JSONObject frameReport;
     private long[] frameIntervalsNs;
     private long previousFrameNs;
+    private int callbackCount;
     private int intervalCount;
 
     @Override
@@ -135,6 +137,9 @@ public final class ProbeActivity extends Activity {
             if (getIntent().getBooleanExtra("measure_frames", false)) {
                 frameReport = report;
                 frameIntervalsNs = new long[FRAME_INTERVAL_COUNT];
+                View surfaceTest = new View(this);
+                surfaceTest.setBackgroundColor(0xff165a9f);
+                setContentView(surfaceTest);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 handler.postDelayed(frameTimeout, FRAME_SAMPLE_TIMEOUT_MS);
                 return;
@@ -385,6 +390,7 @@ public final class ProbeActivity extends Activity {
     }
 
     private void recordFrame(long frameTimeNanos) {
+        callbackCount++;
         if (previousFrameNs != 0 && frameTimeNanos > previousFrameNs) {
             frameIntervalsNs[intervalCount++] = frameTimeNanos - previousFrameNs;
         }
@@ -397,9 +403,12 @@ public final class ProbeActivity extends Activity {
     }
 
     private void reportFrames(String status) {
+        boolean focused = choreographer != null;
         stopFrameSampling();
         try {
             frameReport.put("frame_sampling_status", status);
+            frameReport.put("frame_focus_acquired", focused);
+            frameReport.put("frame_callbacks_sampled", callbackCount);
             frameReport.put("frame_intervals_sampled", intervalCount);
             if (intervalCount > 0) {
                 Arrays.sort(frameIntervalsNs, 0, intervalCount);
