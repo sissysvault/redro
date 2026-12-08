@@ -173,6 +173,34 @@ def process_event_time(events, marker, package):
     return None
 
 
+def diagnose_launch(container, timeout):
+    """Collect recent launch evidence from an existing guest."""
+    report = {"container": container}
+    errors = {}
+    queries = (
+        ("docker_status", docker, ("inspect", "--format", "{{.State.Status}}", container)),
+        ("boot_completed", android, (container, "getprop", "sys.boot_completed")),
+        ("model", android, (container, "getprop", "ro.product.model")),
+        ("window_state", android, (container, "dumpsys", "window")),
+        ("logcat", android, (container, "logcat", "-b", "main", "-b", "system", "-b", "crash",
+                             "-d", "-t", "250", "-v", "threadtime")),
+    )
+    for field, command, args in queries:
+        try:
+            report[field] = command(*args, timeout=timeout)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            errors[field] = str(error)
+    if "window_state" in report:
+        keys = ("mCurrentFocus=", "mFocusedApp=", "mScreenOnFully=")
+        report["window_state"] = [
+            line.strip() for line in report["window_state"].splitlines()
+            if any(key in line for key in keys)
+        ]
+    if errors:
+        report["errors"] = errors
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="phase", required=True)
@@ -193,6 +221,9 @@ def main():
     process.add_argument("component")
     process.add_argument("--runs", type=int, default=3)
     process.add_argument("--timeout", type=int, default=20)
+    diagnose = sub.add_parser("diagnose", help="collect boot, window and log state after an app launch")
+    diagnose.add_argument("container")
+    diagnose.add_argument("--timeout", type=int, default=10, help="timeout in seconds per query")
     args = parser.parse_args()
     if getattr(args, "timeout", 1) < 1 or getattr(args, "runs", 1) < 1:
         parser.error("--timeout and --runs must be positive")
@@ -208,6 +239,8 @@ def main():
                 measure_process(args.container, args.component, args.timeout)
                 for _ in range(args.runs)
             ]}
+        elif args.phase == "diagnose":
+            report = diagnose_launch(args.container, args.timeout)
         else:
             launches = []
             for _ in range(args.runs):

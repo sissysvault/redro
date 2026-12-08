@@ -1,4 +1,5 @@
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -29,3 +30,22 @@ class BootBenchmarkTest(unittest.TestCase):
         self.assertIsNotNone(report["android_boot_completed_ms"])
         self.assertNotIn("container_exit", report)
         self.assertEqual(report["android_init_milestones_ms"], {"boot_progress_start": 20})
+
+
+class LaunchDiagnosticsTest(unittest.TestCase):
+    def test_keeps_window_and_crash_evidence_when_another_query_times_out(self):
+        windows = "  mCurrentFocus=Window{example/.Main}\n  unrelated=1\n  mScreenOnFully=true"
+        crash = "E AndroidRuntime: FATAL EXCEPTION: main"
+        with (
+            patch.object(startup, "docker", return_value="running"),
+            patch.object(startup, "android", side_effect=[
+                "1", subprocess.TimeoutExpired("getprop", 3), windows, crash,
+            ]),
+        ):
+            report = startup.diagnose_launch("guest", timeout=3)
+        self.assertEqual(report["docker_status"], "running")
+        self.assertEqual(report["boot_completed"], "1")
+        self.assertEqual(report["window_state"],
+                         ["mCurrentFocus=Window{example/.Main}", "mScreenOnFully=true"])
+        self.assertEqual(report["logcat"], crash)
+        self.assertEqual(set(report["errors"]), {"model"})

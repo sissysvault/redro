@@ -436,6 +436,21 @@ launch request to Android's matching `am_proc_start` event. This captures app
 process creation separately from time to draw the first frame. It can report a
 sample when the display is asleep, but that sample cannot verify UI launch.
 
+After reproducing a black screen, capture the guest's boot status, focused
+window, display wake state, and recent Android logs from the Docker host.
+
+```sh
+python3 -m benchmarks.startup diagnose CONTAINER > launch-diagnostics.json
+```
+
+An empty boot property suggests the guest is still starting. With boot
+complete, check whether the focused window belongs to the app, then look at
+the same timestamp in the logs for a crash, ANR, or graphics error. Compare
+an `adb exec-out screencap -p` capture with the viewer to check the streaming
+path. Secure windows can block screen capture.
+[Android logcat](https://developer.android.com/tools/logcat)
+[Android window flags](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE)
+
 One comparison on a 4-vCPU VPS used two copies of the same Android 13 Pixel 7
 image with fresh ext4 volumes:
 
