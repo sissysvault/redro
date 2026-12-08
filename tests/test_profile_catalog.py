@@ -35,7 +35,10 @@ class ProfileCatalogTest(unittest.TestCase):
         socs = load_socs(redro.SOCS)
         for chipset, parts in {
             "Google Tensor G3": {"0xd4e": 1, "0xd4d": 4, "0xd46": 4},
+            "Snapdragon 8 Gen 1": {"0xd48": 1, "0xd47": 3, "0xd46": 4},
+            "Qualcomm Snapdragon 8+ Gen 1": {"0xd48": 1, "0xd47": 3, "0xd46": 4},
             " qualcomm Snapdragon 8 Gen 2 ": {"0xd4e": 1, "0xd4d": 2, "0xd47": 2, "0xd46": 3},
+            "Samsung Exynos 2200": {"0xd48": 1, "0xd47": 3, "0xd46": 4},
             "Samsung Exynos 2400e": {"0xd82": 1, "0xd81": 5, "0xd80": 4},
             "MediaTek Helio G99": {"0xd0b": 2, "0xd05": 6},
         }.items():
