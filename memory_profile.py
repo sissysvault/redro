@@ -7,7 +7,9 @@ ACTIVITY_MANAGER = "Landroid/app/ActivityManager;"
 MEMORY_INFO = "Landroid/app/ActivityManager$MemoryInfo;"
 _SIGNATURE = f"getMemoryInfo({MEMORY_INFO})V"
 _ORIGINAL = f"redroOriginal_{_SIGNATURE}"
-_METHOD = re.compile(rf"(?m)^(\.method public (?:final )?(?:whitelist )?){re.escape(_SIGNATURE)}$")
+_METHOD = re.compile(
+    rf"(?m)^(\.method public (?:final )?(?:whitelist )?(?:test-api )?){re.escape(_SIGNATURE)}$"
+)
 _SCALED_FIELDS = ("availMem", "threshold", "hiddenAppThreshold", "secondaryServerThreshold",
                   "visibleAppThreshold", "foregroundAppThreshold")
 

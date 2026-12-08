@@ -13,8 +13,9 @@ from unittest.mock import patch
 
 import redroid_identity as redro
 import gles_profile
+from camera_profile import patch_camera_manager_smali
 from display_profile import METHODS as DISPLAY_METHODS, patch_display_smali
-from memory_profile import ram_mib
+from memory_profile import patch_memory_smali, ram_mib
 import sensor_metadata
 from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs
 from health_profile import patch_health_capacity
@@ -24,6 +25,26 @@ CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
 
 
 class ProfileCatalogTest(unittest.TestCase):
+    def test_android_11_framework_methods_retain_the_test_api_flag(self):
+        methods = (
+            (["getCameraIdList()[Ljava/lang/String;"], lambda path: patch_camera_manager_smali(path, ("0", "1"))),
+            ([f"{name}(){result}" for name, result in DISPLAY_METHODS.items()],
+             lambda path: patch_display_smali(path, 60, [60], api=30)),
+            (["getMemoryInfo(Landroid/app/ActivityManager$MemoryInfo;)V"],
+             lambda path: patch_memory_smali(path, 2048, api=30)),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            method_file = Path(temp, "Class.smali")
+            for signatures, patcher in methods:
+                with self.subTest(signatures=signatures):
+                    declarations = [f".method public whitelist test-api {name}" for name in signatures]
+                    method_file.write_text("".join(f"{line}\n.end method\n" for line in declarations))
+                    patcher(method_file)
+                    patched = method_file.read_text().splitlines()
+                    for declaration, signature in zip(declarations, signatures):
+                        self.assertEqual(patched.count(declaration), 1)
+                        self.assertIn(f".method private redroOriginal_{signature}", patched)
+
     def test_cpuinfo_matches_catalog_processor_counts(self):
         socs = load_socs(redro.SOCS)
         for profile in redro.load_pool(CATALOG):

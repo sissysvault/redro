@@ -208,6 +208,9 @@ same x86 container and avoiding special hardware:
   `sys.boot_completed=1` in a VM with IPv4 and IPv6 filter and mangle modules
   loaded. The benchmark APK confirmed camera enumeration, display geometry and
   refresh modes, and GLES vendor and renderer from an ordinary app process.
+- [x] **Android 11 framework assembly** — built the Redmi 9A image from
+  stock Redroid Android 11 after preserving the framework's `test-api`
+  marker on the public camera, display, and memory methods.
 - [x] **Android 12L framework assembly** — rebuilt Google's SDK 32 x86-64
   test framework with the refresh, camera, memory, and ABI patches. Android
   12L still requires a compatible Docker base for launch.

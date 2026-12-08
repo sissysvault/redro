@@ -16,7 +16,10 @@ def patch_camera_manager_smali(path, camera_ids):
     text = path.read_text()
     if "redroOriginal_getCameraIdList()" in text:
         raise RuntimeError("Camera ID reporting is already patched. Use an unpatched base image.")
-    original = re.compile(r"(?m)^(\.method public (?:final )?(?:whitelist )?)getCameraIdList\(\)\[Ljava/lang/String;$")
+    original = re.compile(
+        r"(?m)^(\.method public (?:final )?(?:whitelist )?(?:test-api )?)"
+        r"getCameraIdList\(\)\[Ljava/lang/String;$"
+    )
     match = original.search(text)
     if match is None:
         raise RuntimeError("Expected a public CameraManager.getCameraIdList()")

@@ -24,7 +24,10 @@ def patch_display_smali(path, refresh_hz, supported_refresh_hz=None, *, api=33):
         raise RuntimeError("Display refresh reporting is already patched. Use an unpatched base image.")
     declarations = {}
     for name, result in METHODS.items():
-        original = re.compile(rf"(?m)^(\.method public (?:final )?(?:whitelist )?){name}\(\){re.escape(result)}$")
+        original = re.compile(
+            rf"(?m)^(\.method public (?:final )?(?:whitelist )?(?:test-api )?)"
+            rf"{name}\(\){re.escape(result)}$"
+        )
         match = original.search(text)
         if match is None:
             raise RuntimeError(f"Display.{name}() was not found in framework.jar")
