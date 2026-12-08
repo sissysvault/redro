@@ -240,7 +240,8 @@ same x86 container and avoiding special hardware:
   Android 13 VPS guest received `true` from `Vibrator.hasVibrator()` with
   the Cuttlefish service installed.
 - [x] **Vulkan identity** — patch the vendor and device fields in
-  `vulkan.pastel.so` when the profile's GPU IDs are available.
+  `vulkan.pastel.so` when the profile's GPU IDs are available. Shared
+  defaults cover the Adreno 735, 740, 750 and 830 plus Mali-G78 and Mali-G710.
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real
   32-bit and 64-bit GLES contexts report `ARM` and `Mali-G710` with the Pixel 7
   profile. Redro patches the supported libraries by digest.
@@ -336,6 +337,18 @@ guest load. [Android Choreographer API](https://developer.android.com/reference/
 The existing Android 13 Pixel 7 benchmark guest reported 15 Hz and completed a
 30-interval sample. Both the median and longest intervals were 66.7 ms. This
 run used the guest's existing framework and established a 15 Hz baseline.
+
+To capture graphics identity from the app, enable the GLES check.
+
+```sh
+adb shell am start -W -n dev.redro.profileprobe/.ProbeActivity --ez measure_gles true
+adb logcat -d -s RedroProfileProbe:I
+```
+
+The probe creates a 1 × 1 offscreen EGL surface and queries GLES for the
+vendor, renderer, and version. The report includes the app process bitness
+and the stage and error code if a graphics query fails.
+[Android EGL14 API](https://developer.android.com/reference/android/opengl/EGL14)
 
 To compare calibration data from a physical device and a guest, build and run
 the same APK on both with the hardware extra. Run it again later for another

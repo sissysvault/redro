@@ -304,6 +304,24 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", patched, device_type), (1,))
         self.assertEqual(len(patched), len(original))
 
+    def test_catalog_adreno_ids_and_explicit_overrides(self):
+        profiles = {profile["id"]: profile for profile in redro.load_pool(CATALOG)}
+        for key, device in {
+            "poco_f6": 0x43030B00,
+            "samsung_galaxy_s23_ultra": 0x43050A01,
+            "samsung_galaxy_s24_ultra": 0x43051401,
+            "oneplus_13": 0x44050001,
+        }.items():
+            profile = profiles[key]
+            with self.subTest(profile=key):
+                gpu = redro.gpu_name(profile)
+                self.assertEqual(redro.gpu_vulkan_ids(profile, gpu), (0x5143, device))
+                custom = dict(profile, gpu_device_id="0x1234")
+                self.assertEqual(redro.gpu_vulkan_ids(custom, gpu), (0x5143, 0x1234))
+        self.assertEqual(redro.gpu_name(profiles["nothing_phone_1"]), "Adreno 642L")
+        self.assertEqual(redro.gpu_name({"webgl_renderer": "Mali-G715-Immortalis"}),
+                         "Mali-G715-Immortalis")
+
     def test_sensor_characteristics_are_loaded_by_the_correct_constructor(self):
         asset = Path(redro.ASSETS_DIR, "sensors/android.hardware.sensors-service.example")
         original = asset.read_bytes()

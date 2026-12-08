@@ -275,10 +275,13 @@ GPU_BY_CHIP = {
     "exynos 2200": "Xclipse 920", "exynos 2100": "Mali-G78", "exynos": "Mali-G78",
 }
 
-# Vulkan's vendor/device identifiers are profile data when available. These
-# two defaults cover the native Pixel profiles; other GPU families should add
-# their real IDs to the profile rather than inheriting SwiftShader's IDs.
+# Defaults come from Android Vulkan reports for these GPU models. Profiles
+# can override either ID for a device or driver variant.
 GPU_VULKAN_IDS = {
+    "adreno 735": (0x5143, 0x43030B00),
+    "adreno 740": (0x5143, 0x43050A01),
+    "adreno 750": (0x5143, 0x43051401),
+    "adreno 830": (0x5143, 0x44050001),
     "mali-g78": (0x13B5, 0x92020010),
     "mali-g710": (0x13B5, 0xA8620004),
 }
@@ -304,14 +307,14 @@ def gpu_vulkan_ids(p, gpu):
 
 def gpu_name(p):
     """Device GPU for GL_RENDERER: parse the fingerprint's webgl_renderer, else map
-    the chipset, else a safe default. Max 18 bytes (the SwiftShader string it replaces)."""
+    the chipset, else a safe default."""
     wr = str(p.get("webgl_renderer") or "")
-    m = re.search(r"(Immortalis-\S+|Mali-\S+|Adreno \(TM\) \d+|Adreno \d+|Xclipse \d+|PowerVR \S+)", wr)
+    m = re.search(r"(Immortalis-\S+|Mali-\S+|Adreno (?:\(TM\) )?\d+[A-Za-z]?|Xclipse \d+|PowerVR \S+)", wr)
     g = m.group(1).replace("(TM) ", "") if m else None
     if not g:
         chip = str(p.get("chipset") or "").lower()
         g = next((v for k, v in GPU_BY_CHIP.items() if k in chip), "Mali-G710")
-    return g.strip()[:18]
+    return g.strip()
 
 def gen_bootloader(p):
     """Auto-gen a unique, plausible bootloader version (fingerprint file has none).

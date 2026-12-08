@@ -8,6 +8,12 @@ import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.opengl.GLES20;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -101,6 +107,9 @@ public final class ProbeActivity extends Activity {
                 report.put("battery", readBattery());
                 report.put("sensor_count", logSensors());
             }
+            if (getIntent().getBooleanExtra("measure_gles", false)) {
+                report.put("gles", readGles());
+            }
             if (getIntent().getBooleanExtra("measure_frames", false)) {
                 frameReport = report;
                 frameIntervalsNs = new long[FRAME_INTERVAL_COUNT];
@@ -113,6 +122,76 @@ public final class ProbeActivity extends Activity {
             Log.e(TAG, "Profile probe failed", error);
         }
         finish();
+    }
+
+    private JSONObject readGles() throws JSONException {
+        JSONObject values = new JSONObject();
+        values.put("process_is_64_bit", Process.is64Bit());
+        EGLDisplay display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        if (EGL14.EGL_NO_DISPLAY.equals(display) ||
+                !EGL14.eglInitialize(display, new int[1], 0, new int[1], 0)) {
+            return glesError(values, "initialize");
+        }
+        EGLContext context = EGL14.EGL_NO_CONTEXT;
+        EGLSurface surface = EGL14.EGL_NO_SURFACE;
+        boolean current = false;
+        try {
+            int[] attributes = {
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_NONE
+            };
+            EGLConfig[] configs = new EGLConfig[1];
+            int[] count = new int[1];
+            if (!EGL14.eglChooseConfig(display, attributes, 0, configs, 0, configs.length,
+                    count, 0) || count[0] == 0) {
+                return glesError(values, "choose_config");
+            }
+            context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                    new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+            if (EGL14.EGL_NO_CONTEXT.equals(context)) {
+                return glesError(values, "create_context");
+            }
+            surface = EGL14.eglCreatePbufferSurface(display, configs[0],
+                    new int[] {EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
+            if (EGL14.EGL_NO_SURFACE.equals(surface)) {
+                return glesError(values, "create_surface");
+            }
+            current = EGL14.eglMakeCurrent(display, surface, surface, context);
+            if (!current) {
+                return glesError(values, "make_current");
+            }
+            String vendor = GLES20.glGetString(GLES20.GL_VENDOR);
+            String renderer = GLES20.glGetString(GLES20.GL_RENDERER);
+            String version = GLES20.glGetString(GLES20.GL_VERSION);
+            if (vendor == null || renderer == null || version == null) {
+                values.put("failed_at", "get_string");
+                values.put("gl_error", GLES20.glGetError());
+                return values;
+            }
+            values.put("vendor", vendor);
+            values.put("renderer", renderer);
+            values.put("version", version);
+            return values;
+        } finally {
+            if (current) {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE,
+                        EGL14.EGL_NO_CONTEXT);
+            }
+            if (!EGL14.EGL_NO_SURFACE.equals(surface)) {
+                EGL14.eglDestroySurface(display, surface);
+            }
+            if (!EGL14.EGL_NO_CONTEXT.equals(context)) {
+                EGL14.eglDestroyContext(display, context);
+            }
+            EGL14.eglTerminate(display);
+        }
+    }
+
+    private static JSONObject glesError(JSONObject values, String stage) throws JSONException {
+        values.put("failed_at", stage);
+        values.put("egl_error", EGL14.eglGetError());
+        return values;
     }
 
     private JSONObject readBattery() throws JSONException {
