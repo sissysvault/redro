@@ -269,7 +269,9 @@ callbacks, and system services use the actual renderer rate.
 `refresh_hz`. A profile can set `"refresh_hz": 90`, `"supported_refresh_hz":
 [60, 90]` and `"render_fps": 15` to report 60 and 90 Hz modes at the active
 display's resolution, with 90 Hz active. A profile with only `refresh_hz` reports
-one rate. Additional advertised modes are available in Java queries. Mode
+one rate. Advertised rates can use decimals such as 59.94 Hz at Android's
+float precision. The renderer rate `render_fps` uses whole frames per second.
+Additional advertised modes are available in Java queries. Mode
 switching and frame cadence are controlled by the compositor. On Android 14
 and later, the reported modes retain the base mode's supported HDR types.
 

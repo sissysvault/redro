@@ -32,6 +32,7 @@ import health_profile
 import sensor_metadata
 import block_rootfs
 from camera_profile import camera_ids_for_profile
+from display_profile import refresh_rate_bits
 from memory_profile import ram_mib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -140,6 +141,10 @@ def select(pool, a):
             return p
     sys.exit(f"no profile matching '{sel}' in pool")
 
+def valid_refresh_rate(rate):
+    return type(rate) in (int, float) and 1 <= rate <= 240
+
+
 def validate(p):
     missing = [k for k in REQUIRED if not p.get(k)]
     if missing:
@@ -153,17 +158,21 @@ def validate(p):
     profile_ram = p.get("ram_mb")
     if profile_ram is not None and (type(profile_ram) is not int or not 256 <= profile_ram <= 262_144):
         sys.exit("profile ram_mb must be an integer between 256 and 262144")
-    for field in ("refresh_hz", "render_fps"):
-        rate = p.get(field)
-        if rate is not None and (type(rate) is not int or not 1 <= rate <= 240):
-            sys.exit(f"profile {field} must be an integer between 1 and 240")
+    rate = p.get("refresh_hz")
+    if rate is not None and not valid_refresh_rate(rate):
+        sys.exit("profile refresh_hz must be a number between 1 and 240")
+    render_fps = p.get("render_fps")
+    if render_fps is not None and (type(render_fps) is not int or not 1 <= render_fps <= 240):
+        sys.exit("profile render_fps must be an integer between 1 and 240")
     rates = p.get("supported_refresh_hz")
     if rates is not None:
         if (not isinstance(rates, list) or not 1 <= len(rates) <= 16
-                or any(type(rate) is not int or not 1 <= rate <= 240 for rate in rates)
-                or len(set(rates)) != len(rates)):
-            sys.exit("profile supported_refresh_hz must contain 1 to 16 distinct integers between 1 and 240")
-        if p.get("refresh_hz") not in rates:
+                or any(not valid_refresh_rate(item) for item in rates)):
+            sys.exit("profile supported_refresh_hz must contain 1 to 16 rates between 1 and 240")
+        represented_rates = {refresh_rate_bits(item) for item in rates}
+        if len(represented_rates) != len(rates):
+            sys.exit("profile supported_refresh_hz must contain distinct rates at Android float precision")
+        if rate is None or refresh_rate_bits(rate) not in represented_rates:
             sys.exit("profile supported_refresh_hz must include the active refresh_hz")
     camera_ids = p.get("camera_ids")
     if camera_ids is not None:

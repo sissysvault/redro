@@ -14,6 +14,10 @@ METHODS = {
 }
 
 
+def refresh_rate_bits(rate):
+    return int.from_bytes(struct.pack(">f", rate), "big")
+
+
 def patch_display_smali(path, refresh_hz, supported_refresh_hz=None, *, api=33):
     text = path.read_text()
     if "redroProfileRefreshRate()I" in text:
@@ -35,7 +39,8 @@ def patch_display_smali(path, refresh_hz, supported_refresh_hz=None, *, api=33):
 
 def _wrappers(refresh_hz, rates, declarations, api):
     # DEX array payloads store the float representation as raw 32-bit words.
-    rate_words = "\n".join(f"        0x{struct.pack('>f', rate).hex()}" for rate in rates)
+    active_rate = refresh_rate_bits(refresh_hz)
+    rate_words = "\n".join(f"        0x{refresh_rate_bits(rate):08x}" for rate in rates)
     constructor = f"    invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V"
     if api >= 34:
         # Keep the base mode's HDR types. The simulated rates do not carry
@@ -60,7 +65,7 @@ def _wrappers(refresh_hz, rates, declarations, api):
     move-result v0
     if-eqz v0, :original
 
-    const/16 v0, {refresh_hz}
+    const v0, 0x{active_rate:08x}
     return v0
 
     :original
@@ -73,7 +78,8 @@ def _wrappers(refresh_hz, rates, declarations, api):
     invoke-direct {{p0}}, {DISPLAY}->redroProfileRefreshRate()I
     move-result v0
     if-eqz v0, :original
-    int-to-float v0, v0
+    invoke-static {{v0}}, Ljava/lang/Float;->intBitsToFloat(I)F
+    move-result v0
     return v0
     :original
     invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getRefreshRate()F
@@ -116,7 +122,8 @@ def _wrappers(refresh_hz, rates, declarations, api):
     move-result v1
     if-eqz v1, :original
     if-eqz v0, :original
-    int-to-float v1, v1
+    invoke-static {{v1}}, Ljava/lang/Float;->intBitsToFloat(I)F
+    move-result v1
     invoke-virtual {{v0}}, {MODE}->getModeId()I
     move-result v2
     invoke-static {{v0, v2, v1}}, {DISPLAY}->redroModeWithRefreshRate({MODE}IF){MODE}
@@ -135,7 +142,8 @@ def _wrappers(refresh_hz, rates, declarations, api):
     invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getMode(){MODE}
     move-result-object v2
     if-eqz v2, :result
-    int-to-float v1, v1
+    invoke-static {{v1}}, Ljava/lang/Float;->intBitsToFloat(I)F
+    move-result v1
     invoke-virtual {{v2}}, {MODE}->getModeId()I
     move-result v3
     move v4, v3

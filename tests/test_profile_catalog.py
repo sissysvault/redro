@@ -144,6 +144,33 @@ class ProfileCatalogTest(unittest.TestCase):
                         self.assertNotIn("->getSupportedHdrTypes()[I", patched)
                         self.assertIn("-><init>(IIIF)V", patched)
 
+    def test_fractional_refresh_rates_keep_android_float_precision(self):
+        profile = dict(redro.load_pool(CATALOG)[0], refresh_hz=59.94,
+                       supported_refresh_hz=[59.94, 60], render_fps=15)
+        redro.validate(profile)
+        redro.validate(dict(profile, supported_refresh_hz=[59.9400001, 60]))
+        with self.assertRaisesRegex(SystemExit, "distinct rates"):
+            redro.validate(dict(profile, supported_refresh_hz=[59.94, 59.9400001]))
+        with self.assertRaisesRegex(SystemExit, "must include the active"):
+            redro.validate(dict(profile, supported_refresh_hz=[60, 90]))
+        with self.assertRaisesRegex(SystemExit, "render_fps must be an integer"):
+            redro.validate(dict(profile, render_fps=15.5))
+        for invalid in (True, float("nan"), float("inf"), 0):
+            with self.subTest(refresh_hz=invalid):
+                with self.assertRaisesRegex(SystemExit, "refresh_hz must be a number"):
+                    redro.validate(dict(profile, refresh_hz=invalid))
+
+        original = "".join(f".method public {name}(){result}\n.end method\n"
+                           for name, result in DISPLAY_METHODS.items())
+        with tempfile.TemporaryDirectory() as temp:
+            display = Path(temp, "Display.smali")
+            display.write_text(original)
+            patch_display_smali(display, 59.94, [59.94, 60])
+            patched = display.read_text()
+        self.assertIn("const v0, 0x426fc28f", patched)
+        self.assertIn("0x426fc28f\n        0x42700000", patched)
+        self.assertEqual(patched.count("->intBitsToFloat(I)F"), 3)
+
     def test_framework_tool_accepts_configured_executable_jar(self):
         with (
             patch.dict(redro.os.environ, {"REDRO_BAKSMALI_JAR": "/tmp/build tools/baksmali.jar"}),
