@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from camera_profile import camera_ids_for_profile
 from display_profile import refresh_rate_bits
+from memory_profile import ram_mib
 from redroid_identity import fingerprint, load_pool, select, valid_refresh_rate, validate
 
 
@@ -56,6 +57,21 @@ def check_report(profile, report):
         if geometry not in (dimensions, dimensions[::-1]):
             mismatches.append(f"display geometry expected {dimensions!r}, observed {geometry!r}")
 
+    capacity = ram_mib(profile)
+    if "memory" in report and capacity is not None:
+        memory = report["memory"]
+        if isinstance(memory, dict):
+            total = capacity * 1024 ** 2
+            fields = ["total_bytes"]
+            if int(profile["sdk"]) >= 34:
+                fields.append("advertised_bytes")
+            for field in fields:
+                observed = memory.get(field)
+                if type(observed) is not int or observed != total:
+                    mismatches.append(f"memory.{field} expected {total}, observed {observed!r}")
+        else:
+            mismatches.append(f"memory expected an Android memory report, observed {memory!r}")
+
     rate = profile.get("refresh_hz")
     if rate is not None:
         for field in ("refresh_hz", "active_mode_hz"):
@@ -90,7 +106,7 @@ def main():
         for mismatch in mismatches:
             print(mismatch, file=sys.stderr)
         return 1
-    print(f"Camera and default display match {profile['marketname']} (SDK {profile['sdk']})")
+    print(f"Profile probe matches {profile['marketname']} (SDK {profile['sdk']})")
     return 0
 
 

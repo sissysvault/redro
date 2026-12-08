@@ -448,7 +448,8 @@ permission so the platform reports the sensor's minimum delay without the
 [Sensor](https://developer.android.com/reference/android/hardware/Sensor)
 
 The hardware report also includes app-visible RAM and `StatFs` capacity for
-the app data volume, in bytes. Android 14 and later include advertised RAM.
+the app data volume, in bytes. The verifier checks the app's total RAM and,
+on Android 14 and later, its advertised RAM against the selected profile.
 The `proc_memtotal_kib` value reports the app's kernel memory reading when
 accessible and is `null` if the file cannot be read.
 [Android memory API](https://developer.android.com/reference/android/app/ActivityManager.MemoryInfo)
