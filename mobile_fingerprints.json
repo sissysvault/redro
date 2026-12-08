@@ -1664,6 +1664,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 725",
     "chipset": "Snapdragon 7+ Gen 2",
+    "refresh_hz": 120,
+    "supported_refresh_hz": [60, 90, 120],
+    "render_fps": 15,
     "supported_android_versions": [
       13
     ]
@@ -1745,6 +1748,9 @@
     "webgl_vendor": "Qualcomm",
     "webgl_renderer": "Adreno (TM) 619",
     "chipset": "Snapdragon 695 5G",
+    "refresh_hz": 120,
+    "supported_refresh_hz": [60, 120],
+    "render_fps": 15,
     "supported_android_versions": [
       11,
       12,
@@ -1984,6 +1990,9 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G57 MC2",
     "chipset": "MediaTek Helio G99",
+    "refresh_hz": 90,
+    "supported_refresh_hz": [30, 60, 90],
+    "render_fps": 15,
     "supported_android_versions": [
       12,
       13
@@ -2589,6 +2598,9 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G610 MC3",
     "chipset": "MediaTek Dimensity 7030",
+    "refresh_hz": 144,
+    "supported_refresh_hz": [60, 90, 120, 144],
+    "render_fps": 15,
     "supported_android_versions": [
       13
     ]
@@ -3877,6 +3889,9 @@
     "webgl_vendor": "ARM",
     "webgl_renderer": "Mali-G52 MC2",
     "chipset": "MediaTek Helio G85",
+    "refresh_hz": 60,
+    "supported_refresh_hz": [60],
+    "render_fps": 15,
     "supported_android_versions": [
       12,
       13
