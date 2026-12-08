@@ -244,8 +244,11 @@ same x86 container and avoiding special hardware:
 - [x] **GLES context identity on the bundled Android 13 ANGLE build** — real
   32-bit and 64-bit GLES contexts report `ARM` and `Mali-G710` with the Pixel 7
   profile. Redro patches the supported libraries by digest.
-- [ ] **GLES coverage across base versions** — unrecognized driver builds
-  retain their original renderer and vendor strings.
+- [x] **Graphics identity in the stock Android 14 build** — a OnePlus Nord 3
+  image built with both x86 and x86-64 ANGLE and SwiftShader patches. Native
+  fixtures verified the patched ANGLE vendor and renderer queries.
+- [ ] **GLES coverage across base versions** — verify the patched libraries
+  in Android 14 guest GLES contexts and add coverage for other bases.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the

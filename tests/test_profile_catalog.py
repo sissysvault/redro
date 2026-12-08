@@ -282,6 +282,28 @@ class ProfileCatalogTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "profile ram_mb"):
                     redro.validate(dict(profile, ram_mb=invalid))
 
+    def test_vulkan_split_properties_use_only_the_verified_fields(self):
+        digest, (identity, device_type) = next(iter(redro.SWIFTSHADER_SPLIT_PROPERTIES.items()))
+        original = bytearray(device_type + 4)
+        old_ids = struct.pack("<II", 0x1AE0, 0xC0DE)
+        original[:len(old_ids)] = old_ids
+        original[identity:identity + 8] = old_ids
+        struct.pack_into("<I", original, device_type, 4)
+        profile = {"gpu_vendor_id": "0x13B5", "gpu_device_id": "0xA867"}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(redro.hashlib, "sha256") as sha256,
+        ):
+            sha256.return_value.hexdigest.return_value = digest
+            path = Path(directory, "vulkan.pastel.so")
+            path.write_bytes(original)
+            self.assertEqual(redro.patch_gl(path, "Mali-G710", profile)[1], 1)
+            patched = path.read_bytes()
+        self.assertEqual(patched[:len(old_ids)], old_ids)
+        self.assertEqual(struct.unpack_from("<II", patched, identity), (0x13B5, 0xA867))
+        self.assertEqual(struct.unpack_from("<I", patched, device_type), (1,))
+        self.assertEqual(len(patched), len(original))
+
     def test_sensor_characteristics_are_loaded_by_the_correct_constructor(self):
         asset = Path(redro.ASSETS_DIR, "sensors/android.hardware.sensors-service.example")
         original = asset.read_bytes()

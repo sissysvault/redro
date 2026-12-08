@@ -560,17 +560,18 @@ CAMERA_ASSETS = {
 
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 GLES_FILES = ["vendor/lib64/egl/libGLESv2_angle.so", "vendor/lib/egl/libGLESv2_angle.so"]
+# The Android 14 SwiftShader builds load the IDs from rodata and store the
+# device type separately. Offsets point to the IDs and the store's immediate.
+SWIFTSHADER_SPLIT_PROPERTIES = {
+    "940f12a2692cffd3d75fe02b43a3618cc777619c86628950e0309ea6edfa02ca": (0xCB4F8, 0x61EC7D),
+    "4c7aa93ce19a6c44949734503f0f13a7688024f74ee9e4f93f967d5e512c5553": (0xC8718, 0x659979),
+}
+
+
 def patch_gl(path, gpu, p):
     """Patch SwiftShader Vulkan names and property IDs without changing ELF layout."""
     with open(path, "rb") as source:
         b = source.read()
-    string_hits = 0
-    for old in (b"SwiftShader Device", b"SwiftShader driver", b"Swiftshader Pastel"):
-        hits = b.count(old)
-        if hits:
-            new = gpu.encode()[:len(old)].ljust(len(old), b"\x00")
-            b = b.replace(old, new); string_hits += hits
-
     id_hits = 0
     ids = gpu_vulkan_ids(p, gpu)
     if ids:
@@ -580,10 +581,28 @@ def patch_gl(path, gpu, p):
         # unrelated occurrences of the vendor value in code or metadata.
         old = struct.pack("<III", 0x1AE0, 0xC0DE, 4)
         id_hits = b.count(old)
-        if not id_hits:
-            sys.exit(f"GL identity: could not find SwiftShader Vulkan property record in {path}")
         new = struct.pack("<III", ids[0], ids[1], 1)
-        b = b.replace(old, new)
+        if id_hits:
+            b = b.replace(old, new)
+        else:
+            offsets = SWIFTSHADER_SPLIT_PROPERTIES.get(hashlib.sha256(b).hexdigest())
+            if offsets is None:
+                sys.exit(f"GL identity: could not find SwiftShader Vulkan property record in {path}")
+            identity, device_type = offsets
+            if b[identity:identity + 8] + b[device_type:device_type + 4] != old:
+                sys.exit(f"GL identity: unexpected SwiftShader Vulkan property fields in {path}")
+            b = bytearray(b)
+            b[identity:identity + 8] = new[:8]
+            b[device_type:device_type + 4] = new[8:]
+            id_hits = 1
+
+    string_hits = 0
+    for old in (b"SwiftShader Device", b"SwiftShader driver", b"Swiftshader Pastel"):
+        hits = b.count(old)
+        if hits:
+            new = gpu.encode()[:len(old)].ljust(len(old), b"\x00")
+            b = b.replace(old, new)
+            string_hits += hits
 
     with open(path, "wb") as target:
         target.write(b)
