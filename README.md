@@ -295,6 +295,23 @@ refresh modes, and `Vibrator.hasVibrator()`. On Android 14 and later it also
 records the active mode's HDR types. Compare these values with the profile used
 to build and start the guest.
 
+To measure app callback cadence, leave the probe focused after launching it
+with the extra below. Allow up to ten seconds for the JSON report.
+
+```sh
+adb shell am start -W -n dev.redro.profileprobe/.ProbeActivity --ez measure_frames true
+```
+
+The report adds the sample count, median interval, and longest interval between
+Choreographer frame timestamps alongside the advertised refresh rate. A complete
+sample contains 30 intervals. A timeout or loss of focus reports any intervals
+collected so far. These intervals measure app callback timing under the current
+guest load. [Android Choreographer API](https://developer.android.com/reference/android/view/Choreographer.FrameCallback)
+
+The existing Android 13 Pixel 7 benchmark guest reported 15 Hz and completed a
+30-interval sample. Both the median and longest intervals were 66.7 ms. This
+run used the guest's existing framework and established a 15 Hz baseline.
+
 ## Startup benchmarks
 
 Run each phase separately on the Docker host with Python 3:

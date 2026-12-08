@@ -23,7 +23,7 @@ fi
 "${compiler[@]}" -source 8 -target 8 -bootclasspath "$android_jar" \
     -d "$work/classes" "$source_dir/ProbeActivity.java"
 "$tools/d8" --min-api 27 --lib "$android_jar" --output "$work" \
-    "$work/classes/dev/redro/profileprobe/ProbeActivity.class"
+    "$work/classes/dev/redro/profileprobe/"*.class
 "$tools/aapt" package -M "$source_dir/AndroidManifest.xml" -I "$android_jar" -F "$work/unsigned.apk"
 (cd "$work" && "$tools/aapt" add unsigned.apk classes.dex)
 "$tools/zipalign" -f 4 "$work/unsigned.apk" "$work/aligned.apk"
