@@ -48,7 +48,7 @@ python3 redroid_identity.py build pixel7_a13 --tag redroid-id:full \
     --sensors --health --gnss --nfc --lights --camera-spoof
 
 # launch (adds boot args + the profile's display)
-python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799 --disp-rename
+python3 redroid_identity.py run pixel7_a13 --image redroid-id:full --port 5799
 
 # build a GMS image with first-boot check-in retries (base must include GMS)
 python3 redroid_identity.py build pixel7_a13 --base redroid-id:gms \
@@ -70,9 +70,12 @@ Use the same catalog and profile when you build and launch an image:
 ```sh
 python3 redroid_identity.py build --from mobile_fingerprints.json xiaomi_11t_pro \
     --camera-spoof --disp-rename
-python3 redroid_identity.py run --from mobile_fingerprints.json xiaomi_11t_pro \
-    --disp-rename
+python3 redroid_identity.py run --from mobile_fingerprints.json xiaomi_11t_pro
 ```
+
+`run` reads the display argument prefix from locally available images built
+with `--disp-rename`. Pull a published image before running it to use its label.
+Use `run --disp-rename` for older renamed images that have no label.
 
 Builds select a [published redroid image](https://hub.docker.com/r/redroid/redroid)
 by the profile's Android SDK. For SDK 32 (Android 12L), pass a matching custom

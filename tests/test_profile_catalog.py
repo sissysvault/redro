@@ -55,7 +55,8 @@ class ProfileCatalogTest(unittest.TestCase):
             with self.subTest(profile=profile["id"]):
                 sdk = profile["sdk"]
                 build = ["redroid_identity.py", "build", str(index), "--from", str(CATALOG),
-                         "--no-arch-spoof", "--camera-spoof", "--health", "--gl-spoof"]
+                         "--no-arch-spoof", "--camera-spoof", "--health", "--gl-spoof",
+                         "--disp-rename"]
                 if sdk == "32":
                     build += ["--base", "test/android:12l"]
                 props = {"system/build.prop": f"ro.build.version.sdk={sdk}\nro.opengles.version=196609\n"}
@@ -63,6 +64,8 @@ class ProfileCatalogTest(unittest.TestCase):
 
                 def docker_build(args, **_kwargs):
                     if args[1] == "build":
+                        dockerfile = Path(args[-1], "Dockerfile").read_text().splitlines()
+                        self.assertIn(f'LABEL {redro.DISPLAY_PREFIX_LABEL}="display"', dockerfile)
                         build_prop = Path(args[-1], "system/build.prop").read_text()
                         expected_version = profile.get("opengles_version")
                         if expected_version is None:
@@ -91,11 +94,12 @@ class ProfileCatalogTest(unittest.TestCase):
                     "ram_mib": ram_mib(profile),
                 })
 
-                launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG),
-                          "--disp-rename"]
+                launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG)]
+                image = {"Config": {"Labels": {redro.DISPLAY_PREFIX_LABEL: "display"}}}
                 with (
                     patch("sys.argv", launch),
                     patch.object(redro.os, "makedirs"),
+                    patch.object(redro.block_rootfs, "inspect_image", return_value=image),
                     patch.object(redro.subprocess, "run",
                                  return_value=subprocess.CompletedProcess([], 0, "test-id", "")) as run,
                     contextlib.redirect_stdout(io.StringIO()),
@@ -106,6 +110,21 @@ class ProfileCatalogTest(unittest.TestCase):
                     self.assertIn(f"androidboot.display_{field}={profile.get(field) or default}", args)
                 if profile.get("render_fps") is not None:
                     self.assertIn(f"androidboot.display_fps={profile['render_fps']}", args)
+
+    def test_unlabeled_images_keep_legacy_display_arguments(self):
+        for option, prefix in (([], "redroid"), (["--disp-rename"], "display")):
+            with (
+                self.subTest(option=option),
+                patch("sys.argv", ["redroid_identity.py", "run", "pixel7_a13", *option]),
+                patch.object(redro.os, "makedirs"),
+                patch.object(redro.block_rootfs, "inspect_image",
+                             return_value={"Config": {"Labels": None}}),
+                patch.object(redro.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0, "test-id", "")) as run,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                redro.main()
+                self.assertIn(f"androidboot.{prefix}_fps=15", run.call_args.args[0])
 
     def test_catalog_supports_multiple_display_rates(self):
         profile = redro.load_pool(CATALOG)[0]
@@ -330,6 +349,7 @@ class ProfileCatalogTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as user_home,
             patch.object(redro, "load_pool", return_value=[profile]),
             patch.object(redro.os.path, "expanduser", side_effect=lambda path: path.replace("~", user_home, 1)),
+            patch.object(redro.block_rootfs, "inspect_image", return_value={"Config": {}}),
             patch.object(redro.block_rootfs, "prepare_data", return_value="test-volume") as prepare,
             patch.object(redro.subprocess, "run",
                          return_value=subprocess.CompletedProcess([], 0, "test-id", "")) as run,

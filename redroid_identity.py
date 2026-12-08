@@ -38,6 +38,7 @@ from memory_profile import ram_mib
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
 SOCS = os.path.join(HERE, "socs.json")
+DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
 
 # Published redroid releases by Android SDK. Android 12L (32) needs a custom base.
 REDROID_RELEASES = {
@@ -487,9 +488,13 @@ def cp_bytes(cid, path):
     return tf.extractfile(m).read(), (m.mode & 0o777)
 
 def patch_disp_token(path, old=b"redroid_", new=b"display_"):
-    b = open(path,"rb").read(); c = b.count(old)
-    if c: open(path,"wb").write(b.replace(old,new))
-    return c
+    with open(path, "rb") as source:
+        data = source.read()
+    count = data.count(old)
+    if count:
+        with open(path, "wb") as target:
+            target.write(data.replace(old, new))
+    return count
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 # Sensors HAL: AOSP reference AIDL sensors service (self-contained fake sensors:
@@ -727,7 +732,9 @@ def _build_image(a, p, propmap, base, ctx):
                 data, mode = cp_bytes(cid, f)
                 if data is None: continue
                 dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
-                open(dst,"wb").write(data); os.chmod(dst, mode)  # classic COPY preserves ctx mode -> keep +x
+                with open(dst, "wb") as target:
+                    target.write(data)
+                os.chmod(dst, mode)
                 n = patch_disp_token(dst)
                 df.append(f"COPY {f} /{f}"); print(f"    + /{f} (disp-rename, {n} hit, mode {mode:o})")
         finally:
@@ -737,6 +744,7 @@ def _build_image(a, p, propmap, base, ctx):
             for lib in (f"vendor/lib64/hw/hwcomposer.{hw}.so", f"vendor/lib/hw/hwcomposer.{hw}.so"):
                 pth = os.path.join(ctx, lib)
                 if os.path.exists(pth): print(f"    ~ /{lib} (disp-rename, {patch_disp_token(pth)} hit)")
+        df.append(f'LABEL {DISPLAY_PREFIX_LABEL}="display"')
     # Patch Vulkan's identity. ANGLE can incorporate it into its separate GLES strings.
     if a.gl_spoof:
         gpu = gpu_name(p)
@@ -842,7 +850,7 @@ def _build_image(a, p, propmap, base, ctx):
     if not (a.hal_rename and a.disp_rename):
         print(f"[i] residual redroid refs remain -> add --hal-rename (ro.hardware) and --disp-rename (ro.boot.redroid_*) for 0 getprop leaks.")
     else:
-        print(f"[i] full-spoof build: identity + abi + HAL rename + display rename (run with --disp-rename).")
+        print("[i] full-spoof build: identity + abi + HAL rename + display rename.")
 
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
@@ -850,14 +858,19 @@ def cmd_run(a):
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
-    rootfs_volume = None
-    if a.block_rootfs:
+    image_info = {}
+    if a.block_rootfs or not a.disp_rename:
         try:
             image_info = block_rootfs.inspect_image(image)
         except RuntimeError as e:
-            sys.exit(str(e))
-        config = image_info["Config"]
-        if (config.get("Labels") or {}).get("io.redro.block-rootfs") != "true":
+            if a.block_rootfs:
+                sys.exit(str(e))
+            # Keep Docker's normal auto-pull behavior for images absent locally.
+    config = image_info.get("Config") or {}
+    labels = config.get("Labels") or {}
+    rootfs_volume = None
+    if a.block_rootfs:
+        if labels.get("io.redro.block-rootfs") != "true":
             sys.exit(f"{image} was not built with --block-rootfs")
         entrypoint = config.get("Entrypoint")
         if not entrypoint or not entrypoint[0].startswith("/"):
@@ -879,9 +892,8 @@ def cmd_run(a):
     w = int(p.get("width") or 720)
     h = int(p.get("height") or 1280)
     dpi = p.get("dpi") or 320
-    # --disp-rename images read ro.boot.display_* (no "redroid" tell); plain images
-    # read ro.boot.redroid_*. The arg prefix must match how the image was built.
-    d = "display" if a.disp_rename else "redroid"
+    renamed_display = a.disp_rename or labels.get(DISPLAY_PREFIX_LABEL) == "display"
+    d = "display" if renamed_display else "redroid"
     args = [f"androidboot.{d}_width={w}", f"androidboot.{d}_height={h}",
             f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode=guest",
             "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
@@ -941,7 +953,8 @@ def main():
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
             s.add_argument("--block-rootfs", action="store_true", help="use the ext4 root prepared for an image built with --block-rootfs")
-            s.add_argument("--disp-rename", action="store_true", help="pass androidboot.display_* (match a --disp-rename image)")
+            s.add_argument("--disp-rename", action="store_true",
+                           help="pass androidboot.display_* for older renamed images without a build label")
         s.set_defaults(fn=fn)
     a = ap.parse_args(); a.fn(a)
 
