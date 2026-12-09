@@ -203,8 +203,6 @@ same x86 container and avoiding special hardware:
   Profiles that omit `battery_mah` use 4,000 mAh and a 3,400,000 µAh counter.
   The sysfs voltage, temperature, charge current, cycle count, and USB charger
   state follow the bundled Cuttlefish service's simulated readings.
-- [ ] **Battery calibration** — verify battery values against measurements from
-  physical devices, including charge, health and temperature over time.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
 - [x] **Android 14 profile boot and app verification** — the stock Redroid
@@ -287,9 +285,10 @@ same x86 container and avoiding special hardware:
   derived from the profile so each device keeps a stable value. Current
   Samsung and other Android 12+ devices leave `ro.chipname` unset, as
   Redroid does.
-- [ ] **Brand display IDs** — Nothing, Infinix and Tecno display IDs use
-  firmware version strings (such as `U2.6-240705-1617`) that the catalog does
-  not record; these profiles report the build ID.
+- [x] **Brand display IDs** — Nothing profiles report Nothing OS versions such
+  as `U2.6-241022-1830` built from the incremental's timestamp; Infinix and
+  Tecno follow their stock `INFINIX-U-64-240301V223` and
+  `CL8-H7578BES-U-OP-240115V857` formats with profile-derived numbers.
 - [x] **SoC identity** — `ro.soc.manufacturer`, `ro.soc.model` and
   `ro.board.platform` come from `soc_identity.json` for 153 of the 154
   profiles; Android 11 profiles set only the platform, as `ro.soc.*` arrived
@@ -309,8 +308,6 @@ same x86 container and avoiding special hardware:
   configured count for all 154 catalog entries, including the nine-core
   Tensor G3 and ten-core Exynos 2400e. Unmapped chipsets use generic core
   part numbers.
-- [ ] **Kernel hardware topology** — verify physical core ordering and
-  model frequency policies, thermal zones, and GPU sysfs for each chipset.
 - [ ] **Phone hardware services** — the reference guest advertised Wi-Fi,
   Bluetooth, and audio output. Android registered phone, Wi-Fi, Bluetooth,
   audio, and vibrator services. The telephony and fingerprint feature flags
@@ -356,6 +353,20 @@ same x86 container and avoiding special hardware:
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the
   configured range, resolution, power, and delays in `getSensorsList()`.
   The unconfigured sensor kept its HAL defaults.
+- [x] **Automatic device check-in** — retry GSF check-in on first boot until the
+  Android ID appears; the base image must include GMS and reach a validated network.
+
+## Future roadmap
+
+These layers currently report realistic, profile-consistent values for
+identity checks. They are not calibrated against measurements from physical
+devices, so they are suitable for realism, not for workloads that depend on
+accurate battery, sensor or CPU behavior.
+
+- [ ] **Battery calibration** — verify battery values against measurements from
+  physical devices, including charge, health and temperature over time.
+- [ ] **Kernel hardware topology** — verify physical core ordering and
+  model frequency policies, thermal zones, and GPU sysfs for each chipset.
 - [ ] **Sensor calibration** — populate range, resolution, power, and delays
   from physical-device measurements for the catalog. The Pixel 7 profile uses
   Android-reported power values for its six modeled sensors. The Pixel 6a,
@@ -363,8 +374,6 @@ same x86 container and avoiding special hardware:
   accelerometer, gyroscope, magnetometer, and pressure sensor.
   [Pixel 7 handset report](https://support.google.com/pixelphone/thread/275104522?hl=fr&msgid=275255171)
   [Physical-device measurements, tables II and V](https://www.ndss-symposium.org/wp-content/uploads/2025-92-paper.pdf)
-- [x] **Automatic device check-in** — retry GSF check-in on first boot until the
-  Android ID appears; the base image must include GMS and reach a validated network.
 
 Display refresh, camera ID enumeration, and app memory use `baksmali` and
 `smali` at build time. Redro finds the affected classes in the selected base

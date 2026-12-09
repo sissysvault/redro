@@ -3,6 +3,7 @@ from collections import Counter
 import contextlib
 import io
 import json
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -613,6 +614,15 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertEqual(keys, redro.identity_keys("system/build.prop", "system", samsung))
         nothing = next(p for p in pool if p["brand"].lower() == "nothing")
         self.assertRegex(redro.brand_build_keys(nothing)["ro.build.host"], r"^NTSV-J8\d{4}MR$")
+        # Nothing OS shows its version and the build's yymmdd-hhmm, which the incremental carries.
+        display = redro.brand_build_keys(nothing)["ro.build.display.id"]
+        self.assertEqual(display[-11:], f"{nothing['incremental'][:6]}-{nothing['incremental'][6:]}")
+        self.assertRegex(display, r"^U2\.[56]-\d{6}-\d{4}$")
+        tecno = next(p for p in pool if p["brand"].lower() == "tecno" and p["sdk"] == "34")
+        self.assertRegex(redro.brand_build_keys(tecno)["ro.build.display.id"],
+                         rf"^{re.escape(redro.fingerprint(tecno).split('/')[2].split(':')[0])}-H\d{{4}}[A-Z]{{3}}-U-OP-\d{{6}}V\d{{3}}$")
+        infinix = next(p for p in pool if p["brand"].lower() == "infinix" and p["sdk"] == "33")
+        self.assertRegex(redro.brand_build_keys(infinix)["ro.build.display.id"], r"^INFINIX-T-64-\d{6}V\d{3}$")
         # nubia builds come from ZTE's build farm; their stock user is "zte".
         nubia = next(p for p in pool if p["brand"].lower() == "nubia")
         self.assertEqual(redro.brand_build_keys(nubia)["ro.build.user"], "zte")

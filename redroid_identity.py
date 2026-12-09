@@ -307,6 +307,17 @@ def soc_keys(p):
         keys.update({"ro.soc.manufacturer": soc["manufacturer"], "ro.soc.model": soc["model"]})
     return keys
 
+def android_letter(p):
+    """Dessert letter that OEM version strings use: R = Android 11 ... V = Android 15."""
+    return {"30": "R", "31": "S", "32": "S", "33": "T", "34": "U", "35": "V"}.get(p["sdk"], "U")
+
+def build_stamp(p):
+    """yymmdd of the build: from an incremental that starts with one, else the build date."""
+    m = re.match(r"(\d{6})", p["incremental"])
+    if m and 1 <= int(m[1][2:4]) <= 12:
+        return m[1]
+    return datetime.datetime.fromtimestamp(int(build_date(p)[1]), datetime.timezone.utc).strftime("%y%m%d")
+
 def brand_build_keys(p):
     """ro.build.user/host/display.id in the format each brand's stock firmware uses.
 
@@ -333,11 +344,26 @@ def brand_build_keys(p):
         return {"ro.build.user": "hudsonslave",
                 "ro.build.host": f"ip-10-{h % 256}-{(h >> 8) % 256}-{(h >> 16) % 256}"}
     if brand in ("infinix", "tecno"):
-        return {"ro.build.user": "buildsrv-ci", "ro.build.host": f"buildsrv-{h % 900 + 10}"}
+        # Stock: INFINIX-S-64-220908V443 and CD6-H6211HJO-Q-OP-210322V292.
+        letter, stamp = android_letter(p), build_stamp(p)
+        serial = f"V{h % 900 + 100}"
+        if brand == "infinix":
+            display = f"INFINIX-{letter}-64-{stamp}{serial}"
+        else:
+            project = "".join("ABCDEFGHIJKLMNOPQRSTUVWXYZ"[(h >> (5 * i)) % 26] for i in range(3))
+            code = fingerprint(p).split("/")[2].split(":")[0]   # TECNO/CL8/CL8:14/... -> CL8
+            display = f"{code}-H{(h >> 20) % 9000 + 1000}{project}-{letter}-OP-{stamp}{serial}"
+        return {"ro.build.user": "buildsrv-ci", "ro.build.host": f"buildsrv-{h % 900 + 10}",
+                "ro.build.display.id": display}
     if brand == "nokia":
         return {"ro.build.user": "jenkins", "ro.build.host": f"{h % (1 << 48):012x}"}
     if brand == "nothing":
-        return {"ro.build.user": "nothing", "ro.build.host": f"NTSV-J8{h % 10000:04d}MR"}
+        # Stock: U2.6-240705-1617 = Android letter + Nothing OS version, then the
+        # yymmddhhmm build stamp that the incremental also carries.
+        stamp = p["incremental"] if re.fullmatch(r"\d{10}", p["incremental"]) else build_stamp(p) + f"{h % 2400:04d}"
+        version = {"33": "T2.0", "34": "U2.6" if stamp[:4] >= "2407" else "U2.5", "35": "V3.0"}.get(p["sdk"], "U2.6")
+        return {"ro.build.user": "nothing", "ro.build.host": f"NTSV-J8{h % 10000:04d}MR",
+                "ro.build.display.id": f"{version}-{stamp[:6]}-{stamp[6:10]}"}
     if brand == "oneplus":
         return {"ro.build.user": "root",
                 "ro.build.host": f"dg02-pool{h % 8 + 1:02d}-kvm{(h >> 8) % 400 + 1}"}
