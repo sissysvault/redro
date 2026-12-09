@@ -339,10 +339,18 @@ same x86 container and avoiding special hardware:
   Nord 3 and OnePlus 13 images built with x86 and x86-64 ANGLE and SwiftShader
   patches. Native fixtures verified the patched ANGLE vendor and renderer
   queries on both bases.
-- [ ] **GLES coverage across base versions** — ordinary apps in the Android
-  14 and 15 reference guests reported their configured Qualcomm GPU identity
-  from a real GLES context. Other catalog SDK levels and GPU families still
-  need coverage.
+- [x] **GLES coverage across base versions** — `--gl-spoof` sets GL_VENDOR
+  and GL_RENDERER to the catalog's recorded driver strings, such as
+  `Adreno (TM) 750` and `Mali-G57 MC2`, for every catalog GPU. Android 11's
+  SwiftShader GLES receives the strings through a new read-only segment, since
+  names such as `Imagination Technologies` are longer than the originals, and
+  its version strings drop the SwiftShader suffix. Ordinary apps read
+  `Imagination Technologies` / `PowerVR Rogue GE8320` / `OpenGL ES 3.0` on the
+  Android 11 Redmi 9A guest and `Qualcomm` / `Adreno (TM) 750` on the Android 14
+  Galaxy S24 Ultra guest.
+- [ ] **GL version string** — ANGLE bases (Android 13 to 15) still report
+  `OpenGL ES 3.1.0 (ANGLE 2.1.1 git hash: ...)`; real drivers report strings
+  such as `OpenGL ES 3.2 V@0615.0`.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the

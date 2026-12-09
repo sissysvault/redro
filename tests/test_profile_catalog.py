@@ -639,6 +639,28 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertNotIn("ro.soc.model", keys)
         self.assertIn("ro.board.platform", keys)
 
+    def test_swiftshader_strings_move_to_a_new_readonly_segment(self):
+        # Android 11's SwiftShader strings are shorter than names such as
+        # "Imagination Technologies", so the patch maps a new read-only segment in
+        # place of the PT_NOTE header, above every existing segment.
+        phoff, phentsize = 64, 56
+        elf = bytearray(0x3000)
+        elf[:4] = b"\x7fELF"
+        elf[4] = 2
+        struct.pack_into("<Q", elf, 0x20, phoff)
+        struct.pack_into("<HH", elf, 0x36, phentsize, 2)
+        struct.pack_into("<IIQQQQQQ", elf, phoff, 1, 5, 0, 0, 0, 0x2000, 0x2800, 0x1000)
+        struct.pack_into("<IIQQQQQQ", elf, phoff + phentsize, 4, 4, 0x200, 0x200, 0x200, 0x20, 0x20, 4)
+        payload = b"Imagination Technologies\0PowerVR Rogue GE8320\0"
+        patched, address = gles_profile._append_readonly_segment(bytes(elf), payload)
+        kind, flags, offset, vaddr, _, filesz, memsz, align = struct.unpack_from("<IIQQQQQQ", patched, phoff + phentsize)
+        self.assertEqual((kind, flags, filesz, memsz, align), (1, 4, len(payload), len(payload), 0x1000))
+        self.assertEqual(vaddr, address)
+        self.assertGreaterEqual(vaddr, 0x2800)
+        self.assertEqual((offset % 0x1000, vaddr % 0x1000), (0, 0))
+        self.assertEqual(bytes(patched[offset:offset + len(payload)]), payload)
+        self.assertIsNone(gles_profile.patch_swiftshader_identity(bytes(elf), "PowerVR Rogue GE8320"))
+
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
         args = ["redroid_identity.py", "run", profile["id"], "--name", "storage-test"]

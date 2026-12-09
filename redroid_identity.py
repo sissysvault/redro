@@ -684,7 +684,8 @@ CAMERA_ASSETS = {
 
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 GLES_FILES = ["vendor/lib64/egl/libGLESv2_angle.so", "vendor/lib/egl/libGLESv2_angle.so",
-              "system/lib64/libGLESv2_angle.so", "system/lib/libGLESv2_angle.so"]
+              "system/lib64/libGLESv2_angle.so", "system/lib/libGLESv2_angle.so",
+              "vendor/lib64/egl/libGLESv2_swiftshader.so", "vendor/lib/egl/libGLESv2_swiftshader.so"]
 # Newer SwiftShader builds load the IDs from rodata and store the
 # device type separately. Offsets point to the IDs and the store's immediate.
 SWIFTSHADER_SPLIT_PROPERTIES = {
@@ -1000,6 +1001,10 @@ def _build_image(a, p, propmap, base, ctx):
     # Patch Vulkan's identity. ANGLE can incorporate it into its separate GLES strings.
     if a.gl_spoof:
         gpu = gpu_name(p)
+        # GL_RENDERER / GL_VENDOR as the device's driver reports them (the catalog records
+        # them from WebGL), e.g. "Adreno (TM) 750"; gpu_name() keys the Vulkan ID table.
+        gl_renderer = str(p.get("webgl_renderer") or gpu).strip()
+        gl_vendor = p.get("webgl_vendor")
         cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
         try:
             for f in GL_FILES:
@@ -1018,9 +1023,10 @@ def _build_image(a, p, propmap, base, ctx):
                 data, mode = cp_bytes(cid, f)
                 if data is None:
                     continue
-                patched = gles_profile.patch_angle_identity(data, gpu)
+                patched = (gles_profile.patch_swiftshader_identity(data, gl_renderer, gl_vendor) if "swiftshader" in f
+                           else gles_profile.patch_angle_identity(data, gl_renderer, gl_vendor))
                 if patched is None:
-                    print(f"    ! GLES identity unavailable for /{f} and {gpu}")
+                    print(f"    ! GLES identity unavailable for /{f} and {gl_renderer}")
                     continue
                 dst = os.path.join(ctx, f)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -1028,7 +1034,7 @@ def _build_image(a, p, propmap, base, ctx):
                     target.write(patched)
                 os.chmod(dst, mode)
                 df.append(f"COPY {f} /{f}")
-                print(f"    + /{f} (GLES renderer and vendor for {gpu})")
+                print(f"    + /{f} (GLES {gl_vendor or 'vendor'} / {gl_renderer})")
         finally:
             subprocess.run(["docker","rm",cid],capture_output=True)
     # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets
