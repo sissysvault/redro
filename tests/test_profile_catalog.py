@@ -20,7 +20,7 @@ from display_profile import METHODS as DISPLAY_METHODS, patch_display_smali
 from memory_profile import patch_memory_smali, ram_mib
 import sensor_metadata
 from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs
-from health_profile import patch_health_capacity
+import health_profile
 
 
 CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
@@ -33,6 +33,9 @@ class ProfileCatalogTest(unittest.TestCase):
                               side_effect=lambda output: Path(output).write_bytes(b"helper"))
         helper.start()
         self.addCleanup(helper.stop)
+        health = patch.object(redro, "health_service", return_value="vendor.health-default")
+        health.start()
+        self.addCleanup(health.stop)
         xbin = patch.object(redro, "dir_mode", return_value=0o750)
         self.xbin_mode = xbin.start()
         self.addCleanup(xbin.stop)
@@ -299,58 +302,83 @@ class ProfileCatalogTest(unittest.TestCase):
                         name_size, extra_size = struct.unpack_from("<HH", jar.read_bytes(), local_header + 26)
                         self.assertEqual((local_header + 30 + name_size + extra_size) % 4, 0)
 
-    def test_battery_profile_values_reach_health_hal_and_power_supply(self):
-        profile = redro.load_pool(CATALOG)[0]
-        profile["battery_mah"] = 4_355
-        path = Path(redro.ASSETS_DIR, "health/android.hardware.health-service.example")
-        original = path.read_bytes()
-        patched = patch_health_capacity(original, profile["battery_mah"])
-        self.assertEqual(len(patched), len(original))
-        self.assertNotIn(struct.pack("<I", 1_900_000), patched)
-        self.assertEqual(patched.count(struct.pack("<I", 3_701_750)), 2)
-        self.assertEqual(patched.count(struct.pack("<I", 4_355_000)), 2)
-        self.assertIn(bytes.fromhex("c7 47 60") + struct.pack("<I", 4_355_000)
-                      + bytes.fromhex("e9 91 c0 00 00"), patched)
-        with self.assertRaisesRegex(ValueError, "bundled health HAL"):
-            patch_health_capacity(patched, 5_000)
-
+    def test_static_power_supply_uses_profile_capacity(self):
+        profile = dict(redro.load_pool(CATALOG)[0], battery_mah=4_355)
         script, _ = architecture_files(profile, load_socs(redro.SOCS))["system/bin/archspoof.sh"]
         for setting in ("capacity 85", "charge_full 4355000", "charge_full_design 4355000",
                         "charge_counter 3701750"):
             self.assertIn(f'"{setting}"', script)
-        self.assertNotIn("@", script)
+        self.assertIn("mount -o bind $BD /sys/class/power_supply", script)
 
-    def test_battery_defaults_agree_in_build_context(self):
+    def test_battery_simulator_cycles_between_low_and_never_full(self):
+        # Real phones drain, charge from a low level, and are unplugged before 100%.
+        files = health_profile.simulator_files(dict(battery_mah=5_000, model="SM-S928B"), "vendor.health-default")
+        script = files[health_profile.SIMULATOR_SCRIPT][0]
+        self.assertIn("FULL=5000000", script)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Stub toybox: mount/mkdir work locally; each sleep records the state, and
+            # the run ends after 3000 simulated minutes.
+            toybox = root / "toybox"
+            toybox.write_text(f"""#!/bin/sh
+case "$1" in
+  mkdir) shift; mkdir "$@" ;;
+  mount) exit 0 ;;
+  sleep) echo "$(cat {root}/b/battery/capacity) $(cat {root}/b/battery/status) $(cat {root}/b/ac/online)" >> {root}/log
+         [ $(wc -l < {root}/log) -ge 3000 ] && kill $PPID ;;
+esac
+""")
+            toybox.chmod(0o755)
+            env = {"PATH": f"{root}:/usr/bin:/bin", "REDRO_TOYBOX": str(toybox), "REDRO_BATTERY_DIR": str(root / "b")}
+            subprocess.run(["bash", "-c", script, "redro-battery", "setup"], env=env, timeout=30, check=True)
+            subprocess.run(["bash", "-c", script], env=env, timeout=120)
+            states = [line.split() for line in (root / "log").read_text().splitlines()]
+        levels = [int(level) for level, _, _ in states]
+        # The health HAL reads these as the system user, not root.
+        self.assertIn("umask 022", script)
+        # BatteryMonitor ignores Device-scoped supplies (stylus batteries).
+        self.assertNotIn("battery/scope", script)
+        self.assertLessEqual(max(levels), 90)                 # unplugged at 80-90%, never full
+        self.assertGreaterEqual(min(levels), 10)              # charging starts at 10-30%
+        # Each record precedes that step's change, so a switch's level is in the next record.
+        starts = [int(b[0]) for a, b in zip(states, states[1:]) if a[1] == "Discharging" and b[1] == "Charging"]
+        stops = [int(b[0]) for a, b in zip(states, states[1:]) if a[1] == "Charging" and b[1] == "Discharging"]
+        self.assertTrue(starts and stops)
+        self.assertTrue(all(10 <= level <= 30 for level in starts), starts)
+        self.assertTrue(all(80 <= level <= 90 for level in stops), stops)
+        self.assertTrue(all(online == ("1" if status == "Charging" else "0") for _, status, online in states))
+        # The base HAL scanned power_supply before the mount: init restarts it after the
+        # setup has mounted the battery, then starts the level changes.
+        rc = files[health_profile.SIMULATOR_RC][0]
+        self.assertLess(rc.index("exec_start redro_battery_setup"), rc.index("restart vendor.health-default"))
+        self.assertLess(rc.index("restart vendor.health-default"), rc.index("start redro_battery\n"))
+
+    def test_health_flag_replaces_static_battery_with_simulator(self):
         profile = dict(redro.load_pool(CATALOG)[0], battery_mah=None)
         props = {"system/build.prop": f"ro.build.version.sdk={profile['sdk']}\n"}
-        args = ["redroid_identity.py", "build", profile["id"], "--health"]
-        health_path = "vendor/bin/hw/android.hardware.health-service.example"
+        staged = {}
 
         def docker(command, **_kwargs):
             if command[1] == "build":
                 context = Path(command[-1])
-                script = (context / "system/bin/archspoof.sh").read_text()
-                for setting in ("capacity 85", "charge_counter 3400000", "charge_full 4000000",
-                                "charge_full_design 4000000", "voltage_now 3600000",
-                                "current_now 400000", "temp 350", "cycle_count 32"):
-                    self.assertIn(f'"{setting}"', script)
-                self.assertIn("echo 1 > $BD/usb/online", script)
-                service = (context / health_path).read_bytes()
-                self.assertEqual(service.count(struct.pack("<I", 3_400_000)), 2)
-                self.assertIn(bytes.fromhex("c7 47 60") + struct.pack("<I", 4_000_000), service)
+                staged["archspoof"] = (context / "system/bin/archspoof.sh").read_text()
+                staged["simulator"] = (context / health_profile.SIMULATOR_SCRIPT).read_text()
+                staged["binary"] = (context / "vendor/bin/hw/android.hardware.health-service.example").exists()
             return subprocess.CompletedProcess(command, 0, "test-id", "")
 
         with (
-            patch("sys.argv", args),
+            patch("sys.argv", ["redroid_identity.py", "build", profile["id"], "--health"]),
             patch.object(redro, "load_pool", return_value=[profile]),
             patch.object(redro, "extract", return_value=props),
             patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
             patch.object(redro.abi_framework, "patch_framework_jar"),
-            patch.object(redro.subprocess, "run", side_effect=docker) as run,
+            patch.object(redro.subprocess, "run", side_effect=docker),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             redro.main()
-        self.assertEqual(run.call_args.args[0][1], "build")
+        self.assertNotIn("/sys/class/power_supply", staged["archspoof"])
+        self.assertIn("FULL=4000000", staged["simulator"])
+        self.assertFalse(staged["binary"])
 
     def test_battery_capacity_rejects_out_of_range_or_fractional_values(self):
         profile = redro.load_pool(CATALOG)[0]

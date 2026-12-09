@@ -9,6 +9,7 @@ The framework patch handles app-visible Build ABI arrays and Java os.arch. The
 optional bionic patch handles app-process uname(); this module installs it before
 zygote starts and supplies the /proc file surface.
 """
+import re
 import json, os
 from health_profile import BATTERY_LEVEL, battery_capacity_mah, charge_values
 
@@ -157,7 +158,7 @@ $MB mkdir -p $BD/battery $BD/ac $BD/usb 2>/dev/null
 for kv in "present 1" "status Charging" "capacity {level}" "health Good" "technology Li-ion" \\
           "voltage_now 3600000" "current_now 400000" "temp 350" "charge_counter {counter}" \\
           "charge_full {full}" "charge_full_design {full}" "cycle_count 32" \\
-          "capacity_level Normal" "type Battery" "scope Device"; do
+          "capacity_level Normal" "type Battery"; do
     set -- $kv; echo "$2" > $BD/battery/$1 2>/dev/null
 done
 echo 1 > $BD/ac/online 2>/dev/null; echo Mains > $BD/ac/type 2>/dev/null; echo 1 > $BD/ac/present 2>/dev/null
@@ -169,8 +170,13 @@ $MB mount -o bind $BD /sys/class/power_supply 2>/dev/null
 # mount-namespace injection -- tracked as a structural wall, not an image fix.
 """
 
-def files(profile, socs, proc_spoof=True, uname_spoof=False):
-    """Return the selected architecture files to bake into the image."""
+_STATIC_BATTERY = re.compile(r"# battery sysfs.*?\$MB mount -o bind \$BD /sys/class/power_supply 2>/dev/null\n", re.S)
+
+
+def files(profile, socs, proc_spoof=True, uname_spoof=False, static_battery=True):
+    """Return the selected architecture files to bake into the image.
+
+    static_battery=False leaves /sys/class/power_supply to the battery simulator."""
     assets = {}
     if proc_spoof:
         assets.update({
@@ -183,6 +189,9 @@ def files(profile, socs, proc_spoof=True, uname_spoof=False):
         if proc_spoof:
             full, counter = charge_values(battery_capacity_mah(profile))
             script = SCRIPT.format(level=BATTERY_LEVEL, counter=counter, full=full)
+            if not static_battery:
+                script, removed = _STATIC_BATTERY.subn("", script)
+                assert removed == 1
         else:
             script = """#!/system/bin/sh
 MB=/system/bin/toybox

@@ -626,6 +626,20 @@ def write_ctx_file(ctx, path, text, mode):
         target.write(text)
     os.chmod(dst, mode)
 
+def health_service(cid):
+    """Name of the base image's health HAL service, e.g. vendor.health-default."""
+    r = subprocess.run(["docker", "cp", f"{cid}:/vendor/etc/init", "-"], capture_output=True)
+    if r.returncode:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tar:
+        for member in tar.getmembers():
+            if member.isfile() and member.name.endswith(".rc") and "health" in member.name:
+                text = tar.extractfile(member).read().decode(errors="replace")
+                m = re.search(r"(?m)^service (\S+) /vendor/bin/hw/android\.hardware\.health\S*\s*$", text)
+                if m:
+                    return m[1]
+    return None
+
 def path_exists(cid, path):
     """True for any entry, including symlinks such as libnb.so -> libndk_translation.so."""
     return subprocess.run(["docker", "cp", f"{cid}:/{path}", "-"], capture_output=True).returncode == 0
@@ -659,27 +673,11 @@ SENSOR_ASSETS = {
 }
 # Health HAL: overwrite redroid's no-battery stub (same path) with Cuttlefish's HAL,
 # which reports a real battery (reused via redroid's existing health-default service).
-HEALTH_ASSETS = {
-    "health/android.hardware.health-service.example":
-        ("vendor/bin/hw/android.hardware.health-service.example", 0o755),
-}
-# GNSS HAL: adds a GPS provider (redroid has none -- a tell). Ported from Cuttlefish.
+# GPS presence: hasSystemFeature(FEATURE_LOCATION_GPS) is true; no GNSS HAL is installed.
 GNSS_ASSETS = {
-    "gnss/android.hardware.gnss-service.example":
-        ("vendor/bin/hw/android.hardware.gnss-service.example", 0o755),
-    "gnss/gnss-default.rc":   ("vendor/etc/init/gnss-default.rc", 0o644),
-    "gnss/gnss-default.xml":  ("vendor/etc/vintf/manifest/gnss-default.xml", 0o644),
-    # gnss HIDL interface libs the service NEEDs (redroid lacks them)
-    **{f"gnss/lib64/{so}": (f"vendor/lib64/{so}", 0o644) for so in (
-        "android.hardware.gnss@1.0.so", "android.hardware.gnss@1.1.so",
-        "android.hardware.gnss@2.0.so", "android.hardware.gnss@2.1.so",
-        "android.hardware.gnss.measurement_corrections@1.0.so",
-        "android.hardware.gnss.measurement_corrections@1.1.so",
-        "android.hardware.gnss.visibility_control@1.0.so")},
+    "gnss/android.hardware.location.gps.xml":
+        ("vendor/etc/permissions/android.hardware.location.gps.xml", 0o644),
 }
-
-# Bonus device-appropriate HALs (Pixel 7 has NFC + lights; it has NO IR/UWB, so
-# those are deliberately not offered -- adding them would be a new inconsistency).
 NFC_ASSETS = {
     "nfc/android.hardware.nfc-service.cuttlefish":
         ("vendor/bin/hw/android.hardware.nfc-service.cuttlefish", 0o755),
@@ -830,7 +828,8 @@ def _build_image(a, p, propmap, base, ctx):
     if not a.no_arch_spoof or a.uname_spoof:
         socs = arch_spoof.load_socs(SOCS)
         for path, (content, mode) in arch_spoof.files(
-            p, socs, proc_spoof=not a.no_arch_spoof, uname_spoof=a.uname_spoof
+            p, socs, proc_spoof=not a.no_arch_spoof, uname_spoof=a.uname_spoof,
+            static_battery=not a.health,
         ).items():
             dst = os.path.join(ctx, path)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -913,6 +912,18 @@ def _build_image(a, p, propmap, base, ctx):
         os.chmod(rc, 0o644)
         copied += [memory_profile.MEMINFO_BINARY, memory_profile.MEMINFO_RC]
         print(f"    + /{memory_profile.MEMINFO_BINARY} (/proc/meminfo reports {profile_ram} MiB to apps)")
+    if a.health:
+        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+        try:
+            service = health_service(cid)
+        finally:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+        if service is None:
+            sys.exit("--health needs the base image's health HAL service (vendor/etc/init/*health*.rc)")
+        for path, (content, mode) in health_profile.simulator_files(p, service).items():
+            write_ctx_file(ctx, path, content, mode)
+            copied.append(path)
+        print(f"    + battery simulator for {service} ({health_profile.battery_capacity_mah(p)} mAh)")
     # Redroid ships a setuid su in /system/xbin. Android 13+ bases keep that
     # directory closed to app UIDs; close it on bases where apps can traverse it.
     cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
@@ -1080,7 +1091,6 @@ def _build_image(a, p, propmap, base, ctx):
     # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets
     hal_sets = []
     if a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
-    if a.health:  hal_sets.append(("health", HEALTH_ASSETS))
     if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
     if a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
     if a.lights:  hal_sets.append(("lights", LIGHTS_ASSETS))
@@ -1104,11 +1114,6 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    ~ sensor metadata: {', '.join(changed)}")
                 else:
                     print("    ! generic sensor metadata retained; profile may set sensor_metadata")
-            if label == "health":
-                try:
-                    data = health_profile.patch_health_capacity(data, health_profile.battery_capacity_mah(p))
-                except ValueError as e:
-                    sys.exit(f"Battery capacity patch failed: {e}")
             with open(dst, "wb") as target:
                 target.write(data)
             os.chmod(dst, mode)
@@ -1239,8 +1244,8 @@ def main():
             s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
             s.add_argument("--gl-spoof", action="store_true", help="patch Vulkan GPU identity and report the profile's GLES version")
             s.add_argument("--sensors", action="store_true", help="inject profile-specific sensors with chip metadata and varying samples")
-            s.add_argument("--health", action="store_true", help="swap in the Cuttlefish health HAL -> a real battery via BatteryManager")
-            s.add_argument("--gnss", action="store_true", help="inject the ported GNSS HAL -> a GPS location provider")
+            s.add_argument("--health", action="store_true", help="simulate a battery (profile mAh) that drains and charges, read by the base health HAL")
+            s.add_argument("--gnss", action="store_true", help="report a GPS feature (presence only, no GNSS HAL)")
             s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
             s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")

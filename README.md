@@ -118,8 +118,8 @@ guest's actual resources.
 | **Serial / radio** | `ro.serialno` / `ro.bootloader` / `ro.baseband` / `ro.bootmode` — from the fingerprint file, else auto-generated **unique per device** | `build.prop` + `androidboot.*` |
 | **GL** (`--gl-spoof`) | GPU name and available Vulkan IDs, plus renderer and vendor strings on supported ANGLE builds | byte patches of `vulkan.pastel.so` and known `libGLESv2_angle.so` builds, plus `ro.opengles.version` when supplied |
 | **Sensors** (`--sensors`) | Profile-specific sensor selection, characteristics, names, vendors, and samples | AOSP AIDL sensors HAL with profile-time ELF patching |
-| **Battery** (`--health`) | Battery state through BatteryManager, with design capacity, full charge, and charge counter derived from the profile's optional `battery_mah` | Bundled Cuttlefish health HAL |
-| **GPS** (`--gnss`) | a GPS location provider | AIDL GNSS HAL + its libs |
+| **Battery** (`--health`) | A battery of the profile's `battery_mah` through BatteryManager that drains to a random 10–30%, charges to a random 80–90% (never full) and repeats, with matching voltage, current and temperature | Simulated `/sys/class/power_supply` read by the base image's own health HAL |
+| **GPS presence** (`--gnss`) | `PackageManager` reports location and GPS features; no GNSS HAL, so no GPS location provider | Vendor permission XML |
 | **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
 | **Vibrator** (`--vibrator`) | One software vibrator for Android's haptics APIs | Cuttlefish AIDL vibrator service |
@@ -197,13 +197,19 @@ same x86 container and avoiding special hardware:
   approximately 15 FPS in the isolated guest.
 - [x] **HDR in profile refresh modes** — the Android 14 mode patch retained the
   base mode's HDR types for both active and supported modes in a DEX fixture.
-- [x] **Profile battery capacity** — use `battery_mah` for design capacity
-  and full charge, and calculate the charge counter at the simulated 85% level.
-  The bundled health service and simulated power-supply files use the same
-  charge values. Verified both on an Android 13 guest with a 5,000 mAh profile.
-  Profiles that omit `battery_mah` use 4,000 mAh and a 3,400,000 µAh counter.
-  The sysfs voltage, temperature, charge current, cycle count, and USB charger
-  state follow the bundled Cuttlefish service's simulated readings.
+- [x] **Profile battery capacity** — use `battery_mah` for design capacity,
+  full charge and the charge counter. Profiles that omit `battery_mah` use
+  4,000 mAh.
+- [x] **Live battery without a ported HAL** — `--health` publishes a simulated
+  power supply that the base image's health HAL reads: the level drains about
+  1% every 3 minutes to a random 10–30%, charges about 1% a minute to a
+  random 80–90% and unplugs, never reaching 100%. The Cuttlefish health HAL,
+  which needed Android 13 libraries, is no longer installed. On the Android
+  14 Galaxy S24 Ultra guest an app read 80%, discharging, −251 mA, 4.109 V,
+  32.2 °C and a 4,000,000 µAh counter for the 5,000 mAh profile.
+- [x] **GPS feature** — `--gnss` declares the location and GPS features; an
+  app on the Android 14 guest saw the GPS feature. The ported GNSS HAL, which
+  failed to load on Android 14, is no longer installed.
 - [ ] **Catalog runtime verification** — boot a matching base for each catalog
   SDK and check display and camera values from an Android app process.
 - [x] **Android 14 profile boot and app verification** — the stock Redroid
@@ -672,8 +678,8 @@ Settings, and 97.3 and 99.0 ms for Reddit. These are process-start samples.
 - `lpextract.py` — minimal `liblp` parser to extract a partition from a `super.img`
 - `socs.json` — SoC → CPU core topology
 - `profiles/` — native device profiles; also loads `mobile_fingerprints.json`
-- `assets/` — the ported AOSP HAL binaries (sensors / health / gnss / nfc / lights)
-  and the camera feature declaration
+- `assets/` — the ported AOSP HAL binaries (sensors / nfc / lights / vibrator)
+  and the camera, fingerprint and GPS feature declarations
 
 ## Notes baked into the tooling
 
