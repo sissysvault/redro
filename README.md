@@ -282,23 +282,22 @@ same x86 container and avoiding special hardware:
   and `/system/bin/arm64`. Hiding them requires filtering map reads in app
   processes.
 - [x] **Brand build users and hosts** — `ro.build.user` and `ro.build.host`
-  follow stock firmware formats for Samsung, Google, Xiaomi, Redmi, POCO,
-  vivo, iQOO, Motorola, Sony, Infinix, Tecno, Nokia, Nothing and ASUS, and
+  follow stock firmware formats for all 20 catalog brands, and
   Samsung's `ro.build.display.id` is `<build id>.<incremental>`. Hosts are
   derived from the profile so each device keeps a stable value. Current
   Samsung and other Android 12+ devices leave `ro.chipname` unset, as
   Redroid does.
-- [ ] **Remaining brand build properties** — OnePlus, OPPO, realme, Honor,
-  nubia and ZTE keep the AOSP `android-build` user until recent stock
-  samples are available. Display IDs for Nothing, Infinix and Tecno use
-  firmware version strings that the catalog does not record.
+- [ ] **Brand display IDs** — Nothing, Infinix and Tecno display IDs use
+  firmware version strings (such as `U2.6-240705-1617`) that the catalog does
+  not record; these profiles report the build ID.
 - [x] **SoC identity** — `ro.soc.manufacturer`, `ro.soc.model` and
-  `ro.board.platform` come from `soc_identity.json` for 146 of the 154
+  `ro.board.platform` come from `soc_identity.json` for 153 of the 154
   profiles; Android 11 profiles set only the platform, as `ro.soc.*` arrived
   in Android 12. The Galaxy S24 Ultra guest reported `QTI`, `SM8650` and
   `pineapple` with display, camera, GLES and memory checks unchanged.
-  Entries marked `verify` and the Dimensity 7020/7025/7030, Snapdragon 4 Gen 2,
-  Snapdragon 7 Gen 1 AE and Unisoc SC9863A profiles need stock values.
+  Values follow stock vendor properties; entries marked `verify` (Tensor G4,
+  Snapdragon 7 Gen 3 and 7+ Gen 3, Dimensity 9300) are inferred, and the
+  Dimensity 7030 profile has no confirmed value.
 - [x] **Kernel memory view** — `/proc/meminfo` reports the profile's RAM to
   app and shell UIDs through a FUSE file bound over it. Other fields keep
   their real proportions, ARM profiles drop the x86 `DirectMap` lines and

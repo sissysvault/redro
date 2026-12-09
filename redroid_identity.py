@@ -286,7 +286,7 @@ def soc_identity(chipset, table=None):
     if table is None:
         with open(SOC_IDENTITY) as f:
             table = json.load(f)
-    name = re.sub(r"^(Qualcomm|MediaTek|Samsung|Google)\s+", "", (chipset or "").strip())
+    name = re.sub(r"^(Qualcomm|MediaTek|Samsung|Google|Unisoc)\s+", "", (chipset or "").strip())
     name = re.sub(r"\s+[45]G$", "", name)
     while name:
         if name in table and not name.startswith("_"):
@@ -302,8 +302,8 @@ def soc_keys(p):
     soc = soc_identity(p.get("chipset"))
     if soc is None:
         return {}
-    keys = {"ro.board.platform": soc["platform"]}
-    if int(p["sdk"]) >= 31:
+    keys = {"ro.board.platform": soc.get("platform_by_brand", {}).get(p["brand"].lower(), soc["platform"])}
+    if int(p["sdk"]) >= 31 and soc.get("model"):
         keys.update({"ro.soc.manufacturer": soc["manufacturer"], "ro.soc.model": soc["model"]})
     return keys
 
@@ -338,6 +338,19 @@ def brand_build_keys(p):
         return {"ro.build.user": "jenkins", "ro.build.host": f"{h % (1 << 48):012x}"}
     if brand == "nothing":
         return {"ro.build.user": "nothing", "ro.build.host": f"NTSV-J8{h % 10000:04d}MR"}
+    if brand == "oneplus":
+        return {"ro.build.user": "root",
+                "ro.build.host": f"dg02-pool{h % 8 + 1:02d}-kvm{(h >> 8) % 400 + 1}"}
+    if brand == "oppo":
+        return {"ro.build.user": "root", "ro.build.host": f"CP-ubuntu-{h % 300 + 1}"}
+    if brand == "realme":
+        return {"ro.build.user": "root", "ro.build.host": f"ubuntu-{h % 20 + 1}-{(h >> 8) % 256}"}
+    if brand == "honor":
+        pod = f"{h % 10**22:022d}-{(h >> 80) % 16**9:09x}-"
+        pod += "".join("abcdefghijklmnopqrstuvwxyz0123456789"[(h >> (5 * i)) % 36] for i in range(5))
+        return {"ro.build.user": "test", "ro.build.host": f"cn-snxy1c-{pod}"}
+    if brand in ("nubia", "zte"):
+        return {"ro.build.user": "zte", "ro.build.host": f"scl-sh-baremetal-{h % 40 + 1}"}
     if brand == "asus":
         return {"ro.build.user": "builder2021", "ro.build.host": "builder2021-RS720-E9-RS8-G"}
     return {}

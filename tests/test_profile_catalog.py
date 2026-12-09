@@ -613,11 +613,14 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertEqual(keys, redro.identity_keys("system/build.prop", "system", samsung))
         nothing = next(p for p in pool if p["brand"].lower() == "nothing")
         self.assertRegex(redro.brand_build_keys(nothing)["ro.build.host"], r"^NTSV-J8\d{4}MR$")
-        # Brands without a recent stock sample keep the AOSP defaults.
-        oneplus = next(p for p in pool if p["brand"].lower() == "oneplus")
-        keys = redro.identity_keys("system/build.prop", "system", oneplus)
+        # nubia builds come from ZTE's build farm; their stock user is "zte".
+        nubia = next(p for p in pool if p["brand"].lower() == "nubia")
+        self.assertEqual(redro.brand_build_keys(nubia)["ro.build.user"], "zte")
+        # A brand without a stock sample keeps the AOSP defaults.
+        unknown = dict(samsung, brand="ExampleBrand")
+        keys = redro.identity_keys("system/build.prop", "system", unknown)
         self.assertEqual((keys["ro.build.user"], keys["ro.build.display.id"]),
-                         ("android-build", oneplus["build_id"]))
+                         ("android-build", unknown["build_id"]))
 
     def test_soc_properties_name_the_profile_chipset(self):
         # Build.SOC_MANUFACTURER / SOC_MODEL read "unknown" on stock Redroid; Android 12+
