@@ -256,6 +256,16 @@ same x86 container and avoiding special hardware:
 - [x] **Profile RAM in Android apps** — the override assembled against the
   Android 13 framework class. The legacy and modern memory layouts passed
   Android Runtime fixture checks.
+- [ ] **Root binary** — every stock Redroid base (Android 11 to 15) ships
+  `/system/xbin/su`, which root checks detect. Hide it from app processes
+  while keeping it available to the host's own shell.
+- [ ] **Native bridge visibility** — apps can read
+  `ro.dalvik.vm.native.bridge=libnb.so` and `ro.enable.native.bridge.exec=1`,
+  and ARM apps map `libndk_translation.so` and `libnb.so`. The bridge must
+  stay functional for ARM apps.
+- [ ] **Brand build properties** — `ro.build.user` is `android-build` and
+  `ro.build.display.id` is the build ID for every brand, which matches
+  Pixels only. Samsung profiles also lack `ro.chipname`.
 - [ ] **Kernel memory view** — the reference guest reported 8,131,780 kB
   through `/proc/meminfo`. Profile RAM currently applies to
   `ActivityManager.getMemoryInfo()` in apps.
