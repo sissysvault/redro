@@ -31,7 +31,7 @@ real, and a long roadmap ahead of it.
 ## Usage
 
 ```sh
-# list the device pool (native profiles, or a 155-device mobile_fingerprints.json pool)
+# list the device pool (native profiles, or a 154-device mobile_fingerprints.json pool)
 python3 redroid_identity.py list
 python3 redroid_identity.py list --from mobile_fingerprints.json --sdk 33
 
@@ -182,7 +182,7 @@ same x86 container and avoiding special hardware:
   rate and camera IDs to the framework patcher. The CLI regression test covers
   every catalog profile with Docker mocked.
 - [x] **Catalog build fingerprints** — write the supplied fingerprint into the
-  generated build properties for all 155 profiles. The serial, bootloader, and
+  generated build properties for all 154 profiles. The serial, bootloader, and
   baseband generators retain their existing values.
 - [x] **Profile refresh mode lists** — accept a per-profile list for the default
   display's Java APIs. The generated methods assemble at all six catalog SDK
@@ -260,7 +260,7 @@ same x86 container and avoiding special hardware:
   through `/proc/meminfo`. Profile RAM currently applies to
   `ActivityManager.getMemoryInfo()` in apps.
 - [x] **Catalog CPU counts** — the generated ARM `/proc/cpuinfo` has the
-  configured count for all 155 catalog entries, including the nine-core
+  configured count for all 154 catalog entries, including the nine-core
   Tensor G3 and ten-core Exynos 2400e. Unmapped chipsets use generic core
   part numbers.
 - [ ] **Kernel hardware topology** — verify physical core ordering and

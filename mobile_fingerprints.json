@@ -1562,34 +1562,6 @@
     ]
   },
   {
-    "name": "Motorola Moto G (5S) Plus",
-    "brand": "motorola",
-    "manufacturer": "motorola",
-    "model": "Moto G (5S) Plus",
-    "device": "sanders",
-    "product": "sanders_retail",
-    "build_fingerprint": "motorola/sanders_retail/sanders:8.1.0/OPS28.65-36-14/63857:user/release-keys",
-    "android_version": "8.1.0",
-    "sdk_version": 27,
-    "build_id": "OPS28.65-36-14",
-    "security_patch": "2020-01-05",
-    "screen_width": 1080,
-    "screen_height": 1920,
-    "density_dpi": 480,
-    "hardware_concurrency": 8,
-    "device_memory": 2,
-    "max_touch_points": 5,
-    "webgl_vendor": "Qualcomm",
-    "webgl_renderer": "Adreno (TM) 506",
-    "chipset": "Snapdragon 625",
-    "refresh_hz": 60,
-    "supported_refresh_hz": [60],
-    "render_fps": 15,
-    "supported_android_versions": [
-      8
-    ]
-  },
-  {
     "name": "Xiaomi Redmi 9A",
     "brand": "Redmi",
     "manufacturer": "Xiaomi",
