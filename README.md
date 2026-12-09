@@ -211,6 +211,15 @@ same x86 container and avoiding special hardware:
 - [x] **Android 11 framework assembly** — built the Redmi 9A image from
   stock Redroid Android 11 after preserving the framework's `test-api`
   marker on the public camera, display, and memory methods.
+- [x] **Android 11 profile boot and app verification** — the stock Redroid
+  Android 11 root filesystem built with the Redmi 9A profile reached
+  `sys.boot_completed=1` in the isolated VM. Builds that patch
+  `framework.jar` on Android 11 start from the ART APEX boot image, because
+  the system boot image extension still describes the original framework.
+  An ordinary app received camera IDs `0` and `1` without camera
+  permission, a 720 × 1600 display at 320 dpi and 60 Hz, 15 FPS frame
+  callbacks, 2 GiB from `ActivityManager`, and the profile fingerprint. GLES
+  reported SwiftShader because that build did not use `--gl-spoof`.
 - [x] **Android 12L framework assembly** — rebuilt Google's SDK 32 x86-64
   test framework with the refresh, camera, memory, and ABI patches. Android
   12L still requires a compatible Docker base for launch.
