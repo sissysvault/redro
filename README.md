@@ -216,6 +216,14 @@ same x86 container and avoiding special hardware:
   Galaxy S24 Ultra guest booted with no crash-looping service; an app saw
   15 sensors, a vibrator, the profile battery, display, camera, GLES and
   memory values.
+- [x] **Render rate hidden from Display APIs** — guests render at 30 FPS by
+  default while apps see the profile's `refresh_hz` (60 Hz when unset) in the
+  refresh rate, modes, presentation deadline and the Android 15 vsync rate.
+  With every layer enabled, the Galaxy S24 Ultra, Galaxy S23 FE, Pixel 8 Pro,
+  vivo X100 and Moto G54 Android 14 guests reported 120 Hz and a 7.33 ms
+  deadline while frame callbacks arrived every 33.3 ms, with no crash-looping
+  service. Vulkan IDs now cover the Xclipse 920, Mali-G715 and
+  Immortalis-G720; the PowerVR B-Series still needs IDs.
 - [x] **GPS feature** — `--gnss` declares the location and GPS features; an
   app on the Android 14 guest saw the GPS feature. The ported GNSS HAL, which
   failed to load on Android 14, is no longer installed.
@@ -409,26 +417,29 @@ or set `REDRO_SMALI_JAR` and `REDRO_BAKSMALI_JAR` to executable (fat) JARs
 from a release such as [smali 3.0.9](https://github.com/baksmali/smali/releases/tag/3.0.9).
 
 Use a base with the same Android SDK as the selected profile. Display
-reporting covers `Display.getRefreshRate()`, the active mode,
-and supported mode queries from application UIDs. The compositor, native frame
-callbacks, and system services use the actual renderer rate.
+reporting covers `Display.getRefreshRate()`, the active mode, supported mode
+queries and `getPresentationDeadlineNanos()` from application UIDs. The
+compositor renders at `render_fps`, 30 FPS by default; `refresh_hz` only sets
+the reported rate, and profiles without it report 60 Hz so the render rate
+never reaches these APIs. Frame callbacks, native (NDK) display queries and
+system services still see the actual render rate.
 
 `supported_refresh_hz` is an optional list of rates in Hz and must include
 `refresh_hz`. A profile can set `"refresh_hz": 90`, `"supported_refresh_hz":
-[60, 90]` and `"render_fps": 15` to report 60 and 90 Hz modes at the active
+[60, 90]` and `"render_fps": 30` to report 60 and 90 Hz modes at the active
 display's resolution, with 90 Hz active. A profile with only `refresh_hz` reports
 one rate. Advertised rates can use decimals such as 59.94 Hz at Android's
 float precision. The renderer rate `render_fps` uses whole frames per second.
 Additional advertised modes are available in Java queries. Mode
 switching and frame cadence are controlled by the compositor. On Android 14
 and later, the reported modes retain the base mode's supported HDR types.
-On Android 15 and later, they also retain the base mode's separate vsync rate
-and synthetic-mode status.
+On Android 15 and later, they retain the base mode's synthetic-mode status and
+report a vsync rate equal to the mode's refresh rate.
 [Android Display.Mode source](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r5/core/java/android/view/Display.java)
 
 The Pixel 6, Pixel 7, and Pixel 7a profiles advertise 60 and 90 Hz. The
 standalone Pixel 7 Pro profile advertises 60 and 120 Hz. These profiles set
-the renderer to 15 FPS and use sensor names and vendors reported by physical
+the renderer to 30 FPS and use sensor names and vendors reported by physical
 handsets. [Pixel 6](https://www.deviceinfo.app/devices/google/pixel-6/)
 · [Pixel 7](https://www.deviceinfo.app/devices/google/pixel-7/)
 · [Pixel 7a](https://www.deviceinfo.app/devices/google/pixel-7a/)

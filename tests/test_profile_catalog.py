@@ -168,7 +168,7 @@ class ProfileCatalogTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 redro.main()
-                self.assertIn(f"androidboot.{prefix}_fps=15", run.call_args.args[0])
+                self.assertIn(f"androidboot.{prefix}_fps=30", run.call_args.args[0])
 
     def test_catalog_supports_multiple_display_rates(self):
         profile = redro.load_pool(CATALOG)[0]
@@ -200,8 +200,12 @@ class ProfileCatalogTest(unittest.TestCase):
                     display.write_text(original)
                     patch_display_smali(display, 120, [60, 120], api=sdk)
                     patched = display.read_text()
+                    # The base mode's vsync is the render rate; reported modes use their own rate.
+                    self.assertNotIn("->getVsyncRate()F", patched)
+                    # The presentation deadline follows the reported rate, not the render rate.
+                    self.assertIn(f"const-wide v0, {round(1e9 / 120) - 1_000_000}L", patched)
                     if sdk >= 35:
-                        self.assertIn("->getVsyncRate()F", patched)
+                        self.assertIn("move v5, v4", patched)
                         self.assertIn("->isSynthetic()Z", patched)
                         self.assertIn("->getSupportedHdrTypes()[I", patched)
                         self.assertIn("-><init>(IIIFFZ[F[I)V", patched)
@@ -748,6 +752,34 @@ esac
             redro.main()
         self.assertIn('<feature name="android.hardware.fingerprint" />', staged["xml"])
         self.assertEqual(staged["hal"], [])
+
+    def test_render_rate_never_reaches_display_apis(self):
+        # Without refresh_hz the Display APIs would report the compositor's render rate,
+        # which no phone has. Such profiles report 60 Hz and render at 30 FPS.
+        profile = dict(redro.load_pool(CATALOG)[0])
+        for key in ("refresh_hz", "supported_refresh_hz", "render_fps"):
+            profile.pop(key, None)
+        props = {"system/build.prop": f"ro.build.version.sdk={profile['sdk']}\n"}
+        with (
+            patch("sys.argv", ["redroid_identity.py", "build", profile["id"], "--no-arch-spoof"]),
+            patch.object(redro, "load_pool", return_value=[profile]),
+            patch.object(redro, "extract", return_value=props),
+            patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+            patch.object(redro.abi_framework, "patch_framework_jar") as framework,
+            patch.object(redro.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "test-id", "")),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            redro.main()
+        self.assertEqual(framework.call_args.kwargs["refresh_hz"], redro.DEFAULT_REFRESH_HZ)
+        with (
+            patch("sys.argv", ["redroid_identity.py", "run", profile["id"], "--name", "fps-test"]),
+            patch.object(redro, "load_pool", return_value=[profile]),
+            patch.object(redro.block_rootfs, "inspect_image", return_value={"Config": {}}),
+            patch.object(redro.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "test-id", "")) as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            redro.main()
+        self.assertTrue(any(arg.endswith(f"_fps={redro.DEFAULT_RENDER_FPS}") for arg in run.call_args.args[0]))
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)

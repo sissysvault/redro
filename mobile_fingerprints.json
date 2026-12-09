@@ -24,7 +24,7 @@
     "chipset": "Snapdragon 8 Gen 3",
     "refresh_hz": 120,
     "supported_refresh_hz": [10, 24, 30, 48, 60, 80, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -54,7 +54,7 @@
     "chipset": "Snapdragon 8 Gen 3",
     "refresh_hz": 120,
     "supported_refresh_hz": [10, 24, 30, 48, 60, 80, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -111,7 +111,7 @@
     "chipset": "Snapdragon 8 Gen 2",
     "refresh_hz": 120,
     "supported_refresh_hz": [10, 24, 30, 48, 60, 96, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       13,
       14,
@@ -170,7 +170,7 @@
     "chipset": "Snapdragon 8 Elite",
     "supported_refresh_hz": [10, 24, 30, 48, 60, 120],
     "refresh_hz": 120,
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       15
     ]
@@ -199,7 +199,7 @@
     "chipset": "Snapdragon 8 Elite",
     "supported_refresh_hz": [10, 24, 30, 48, 60, 80, 120],
     "refresh_hz": 120,
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       15
     ]
@@ -228,7 +228,7 @@
     "chipset": "Snapdragon 8 Gen 3",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -285,7 +285,7 @@
     "chipset": "Snapdragon 8 Gen 3",
     "refresh_hz": 120,
     "supported_refresh_hz": [24, 30, 40, 60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -447,7 +447,7 @@
     "chipset": "Snapdragon 8 Gen 1",
     "refresh_hz": 120,
     "supported_refresh_hz": [10, 24, 30, 48, 60, 96, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13,
@@ -479,7 +479,7 @@
     "chipset": "Snapdragon 8 Gen 1",
     "refresh_hz": 120,
     "supported_refresh_hz": [10, 24, 30, 48, 60, 96, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13,
@@ -511,7 +511,7 @@
     "chipset": "Snapdragon 8 Gen 1",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13,
@@ -543,7 +543,7 @@
     "chipset": "Snapdragon 8 Gen 1",
     "refresh_hz": 120,
     "supported_refresh_hz": [24, 30, 40, 60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13,
@@ -629,7 +629,7 @@
       60,
       90
     ],
-    "render_fps": 15,
+    "render_fps": 30,
     "sensor_metadata": {
       "accelerometer": {
         "name": "LSM6DSV Accelerometer",
@@ -700,7 +700,7 @@
       60,
       90
     ],
-    "render_fps": 15,
+    "render_fps": 30,
     "sensor_metadata": {
       "accelerometer": {
         "name": "LSM6DSV Accelerometer",
@@ -766,7 +766,7 @@
     "chipset": "Google Tensor G4",
     "supported_refresh_hz": [60, 120],
     "refresh_hz": 120,
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -828,7 +828,7 @@
     },
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -859,7 +859,7 @@
     "chipset": "Google Tensor G1",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13,
@@ -894,7 +894,7 @@
       60,
       90
     ],
-    "render_fps": 15,
+    "render_fps": 30,
     "sensor_metadata": {
       "accelerometer": {
         "name": "LSM6DSR Accelerometer",
@@ -1043,7 +1043,7 @@
     "chipset": "Exynos 1280",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13,
@@ -1154,7 +1154,7 @@
     "chipset": "Snapdragon 8 Elite",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       15
     ]
@@ -1446,7 +1446,7 @@
     "chipset": "Snapdragon 8 Elite",
     "supported_refresh_hz": [24, 30, 40, 60, 90, 120],
     "refresh_hz": 120,
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       15
     ]
@@ -1555,7 +1555,7 @@
     "chipset": "Google Tensor G4",
     "supported_refresh_hz": [60, 120],
     "refresh_hz": 120,
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       14,
       15
@@ -1584,7 +1584,7 @@
     "chipset": "MediaTek Helio G25",
     "refresh_hz": 60,
     "supported_refresh_hz": [60],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       10,
       11
@@ -1640,7 +1640,7 @@
     "chipset": "Snapdragon 8+ Gen 1",
     "refresh_hz": 120,
     "supported_refresh_hz": [30, 60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13
@@ -1669,7 +1669,7 @@
     "chipset": "Snapdragon 7+ Gen 2",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 90, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       13
     ]
@@ -1723,7 +1723,7 @@
     "chipset": "Snapdragon 680 4G",
     "refresh_hz": 90,
     "supported_refresh_hz": [60, 90],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       11,
       12,
@@ -1753,7 +1753,7 @@
     "chipset": "Snapdragon 695 5G",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       11,
       12,
@@ -1996,7 +1996,7 @@
     "chipset": "MediaTek Helio G99",
     "refresh_hz": 90,
     "supported_refresh_hz": [30, 60, 90],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13
@@ -2338,7 +2338,7 @@
     "chipset": "Snapdragon 888+",
     "refresh_hz": 144,
     "supported_refresh_hz": [48, 60, 90, 120, 144],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13
@@ -2392,7 +2392,7 @@
     "chipset": "Snapdragon 865 5G",
     "refresh_hz": 120,
     "supported_refresh_hz": [60, 120],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       11,
       12,
@@ -2604,7 +2604,7 @@
     "chipset": "MediaTek Dimensity 7030",
     "refresh_hz": 144,
     "supported_refresh_hz": [60, 90, 120, 144],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       13
     ]
@@ -2897,7 +2897,7 @@
     "chipset": "Qualcomm Snapdragon 8 Gen 2",
     "supported_refresh_hz": [60, 120],
     "refresh_hz": 120,
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       13,
       14,
@@ -3899,7 +3899,7 @@
     "chipset": "MediaTek Helio G85",
     "refresh_hz": 60,
     "supported_refresh_hz": [60],
-    "render_fps": 15,
+    "render_fps": 30,
     "supported_android_versions": [
       12,
       13

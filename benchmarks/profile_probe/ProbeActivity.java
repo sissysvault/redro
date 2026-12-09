@@ -101,6 +101,8 @@ public final class ProbeActivity extends Activity {
                 report.put("height", metrics.heightPixels);
                 report.put("density_dpi", metrics.densityDpi);
                 report.put("refresh_hz", display.getRefreshRate());
+                report.put("presentation_deadline_ns", display.getPresentationDeadlineNanos());
+                report.put("app_vsync_offset_ns", display.getAppVsyncOffsetNanos());
                 Display.Mode activeMode = display.getMode();
                 report.put("active_mode_hz", activeMode.getRefreshRate());
                 report.put("mode_width", activeMode.getPhysicalWidth());

@@ -30,7 +30,7 @@
     60,
     90
   ],
-  "render_fps": 15,
+  "render_fps": 30,
   "sensor_metadata": {
     "accelerometer": {
       "name": "LSM6DSV Accelerometer",

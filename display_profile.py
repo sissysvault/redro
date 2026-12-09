@@ -11,6 +11,8 @@ METHODS = {
     "getSupportedRefreshRates": "[F",
     "getMode": MODE,
     "getSupportedModes": f"[{MODE}",
+    # Derived from the real vsync period; it would reveal the render rate.
+    "getPresentationDeadlineNanos": "J",
 }
 
 
@@ -45,10 +47,11 @@ def _wrappers(refresh_hz, rates, declarations, api):
     active_rate = refresh_rate_bits(refresh_hz)
     rate_words = "\n".join(f"        0x{refresh_rate_bits(rate):08x}" for rate in rates)
     constructor = f"    invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V"
+    deadline = round(1e9 / refresh_hz) - 1_000_000    # one frame, less SurfaceFlinger's usual 1 ms
     if api >= 35:
-        # The platform models the display's vsync separately from refresh rate.
-        constructor = f"""    invoke-virtual {{p0}}, {MODE}->getVsyncRate()F
-    move-result v5
+        # The platform models vsync separately from refresh rate; the base mode's vsync is
+        # the render rate, so report the mode's own rate as on a phone without frame skipping.
+        constructor = f"""    move v5, v4
     invoke-virtual {{p0}}, {MODE}->isSynthetic()Z
     move-result v6
     const/4 v7, 0x0
@@ -202,6 +205,19 @@ def _wrappers(refresh_hz, rates, declarations, api):
 
     :result
     return-object v0
+.end method
+
+{declarations["getPresentationDeadlineNanos"]}getPresentationDeadlineNanos()J
+    .locals 2
+    invoke-direct {{p0}}, {DISPLAY}->redroProfileRefreshRate()I
+    move-result v0
+    if-eqz v0, :original
+    const-wide v0, {deadline}L
+    return-wide v0
+    :original
+    invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getPresentationDeadlineNanos()J
+    move-result-wide v0
+    return-wide v0
 .end method
 
 .method private static redroModeWithRefreshRate({MODE}IF){MODE}

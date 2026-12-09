@@ -46,6 +46,11 @@ SOC_IDENTITY = os.path.join(HERE, "soc_identity.json")
 DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
 ANDROID_11_BOOT_IMAGE = "/apex/com.android.art/javalib/boot.art"
 HIDE_ROOT_RC = "system/etc/init/zz_redro_hide_root.rc"
+# The compositor renders at DEFAULT_RENDER_FPS unless a profile sets render_fps. Apps
+# always see a phone refresh rate: the profile's refresh_hz, else DEFAULT_REFRESH_HZ,
+# so the render rate never reaches the Display APIs.
+DEFAULT_RENDER_FPS = 30
+DEFAULT_REFRESH_HZ = 60
 NATIVE_BRIDGE_PROP = "ro.dalvik.vm.native.bridge"
 ZYGOTE_RCS = [f"system/etc/init/hw/init.zygote{v}.rc" for v in ("32", "64", "64_32", "32_64")]
 PROPERTY_CONTEXTS = "system/etc/selinux/plat_property_contexts"
@@ -413,6 +418,10 @@ GPU_VULKAN_IDS = {
     "adreno 830": (0x5143, 0x44050001),
     "mali-g78": (0x13B5, 0x92020010),
     "mali-g710": (0x13B5, 0xA8620004),
+    "mali-g715": (0x13B5, 0xB8A20000),
+    "immortalis-g720": (0x13B5, 0xC8700000),
+    "xclipse 920": (0x144D, 0x000073A0),
+    "samsung xclipse 920": (0x144D, 0x000073A0),
 }
 
 def gpu_vulkan_ids(p, gpu):
@@ -834,7 +843,7 @@ def _build_image(a, p, propmap, base, ctx):
 
     framework_copies = []
     architecture = a.abi_decouple or a.uname_spoof
-    refresh_hz = p.get("refresh_hz")
+    refresh_hz = p.get("refresh_hz") or DEFAULT_REFRESH_HZ
     camera_ids = camera_ids_for_profile(p) if a.camera_spoof else None
     profile_ram = ram_mib(p)
     if architecture or refresh_hz is not None or camera_ids or profile_ram is not None or native_bridge:
@@ -1216,9 +1225,7 @@ def cmd_run(a):
             "androidboot.flash.locked=1", "androidboot.veritymode=enforcing",
             f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal",
             f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
-    render_fps = p.get("render_fps")
-    if render_fps is not None:
-        args.append(f"androidboot.{d}_fps={render_fps}")
+    args.append(f"androidboot.{d}_fps={p.get('render_fps') or DEFAULT_RENDER_FPS}")
     cmd = ["docker","run","-itd","--privileged","--name",name]
     if a.network: cmd += ["--network", a.network]
     if a.block_rootfs:
