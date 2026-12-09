@@ -120,8 +120,8 @@ guest's actual resources.
 | **Sensors** (`--sensors`) | Profile-specific sensor selection, characteristics, names, vendors, and samples | AOSP AIDL sensors HAL with profile-time ELF patching |
 | **Battery** (`--health`) | A battery of the profile's `battery_mah` through BatteryManager that drains to a random 10–30%, charges to a random 80–90% (never full) and repeats, with matching voltage, current and temperature | Simulated `/sys/class/power_supply` read by the base image's own health HAL |
 | **GPS presence** (`--gnss`) | `PackageManager` reports location and GPS features; no GNSS HAL, so no GPS location provider | Vendor permission XML |
-| **NFC** (`--nfc`) | `FEATURE_NFC` / hce / hcef + NFC HAL (Pixel-class) | NFC HAL + permission xml |
-| **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
+| **NFC presence** (`--nfc`) | `FEATURE_NFC` / hce / hcef; no NFC HAL | Vendor permission XML |
+| **Lights** (`--lights`) | No effect: the ported lights HAL failed on Android 14 and apps cannot detect one | — |
 | **Vibrator** (`--vibrator`) | One software vibrator for Android's haptics APIs | Cuttlefish AIDL vibrator service |
 | **Phone audio** (`--audio`) | Speaker and earpiece outputs with the primary mix's declared sample rates | Primary AudioPolicy device ports and routes |
 | **Fingerprint presence** (`--fingerprint`) | `PackageManager` reports `FEATURE_FINGERPRINT`; no biometric HAL, so `FingerprintManager.isHardwareDetected()` stays false | Vendor permission XML |
@@ -207,6 +207,15 @@ same x86 container and avoiding special hardware:
   which needed Android 13 libraries, is no longer installed. On the Android
   14 Galaxy S24 Ultra guest an app read 80%, discharging, −251 mA, 4.109 V,
   32.2 °C and a 4,000,000 µAh counter for the 5,000 mAh profile.
+- [x] **Android 14 HAL compatibility** — the ported sensors and vibrator
+  services link interface libraries that Android 14 vendor processes lack, and
+  crash-looped until boot stalled. Builds now add the Android 13
+  `sensors-V1-ndk` library and copy the base's own `vibrator-V2-ndk` to
+  `/vendor/lib64`. `--nfc` declares its features without the ported NFC HAL,
+  and `--lights` installs nothing. With every layer enabled, the Android 14
+  Galaxy S24 Ultra guest booted with no crash-looping service; an app saw
+  15 sensors, a vibrator, the profile battery, display, camera, GLES and
+  memory values.
 - [x] **GPS feature** — `--gnss` declares the location and GPS features; an
   app on the Android 14 guest saw the GPS feature. The ported GNSS HAL, which
   failed to load on Android 14, is no longer installed.
@@ -678,8 +687,8 @@ Settings, and 97.3 and 99.0 ms for Reddit. These are process-start samples.
 - `lpextract.py` — minimal `liblp` parser to extract a partition from a `super.img`
 - `socs.json` — SoC → CPU core topology
 - `profiles/` — native device profiles; also loads `mobile_fingerprints.json`
-- `assets/` — the ported AOSP HAL binaries (sensors / nfc / lights / vibrator)
-  and the camera, fingerprint and GPS feature declarations
+- `assets/` — the ported AOSP HAL binaries (sensors, vibrator) and the camera,
+  fingerprint, GPS and NFC feature declarations
 
 ## Notes baked into the tooling
 

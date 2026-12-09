@@ -670,26 +670,19 @@ SENSOR_ASSETS = {
         ("vendor/bin/hw/android.hardware.sensors-service.example", 0o755),
     "sensors/sensors-default.rc":   ("vendor/etc/init/sensors-default.rc", 0o644),
     "sensors/sensors-default.xml":  ("vendor/etc/vintf/manifest/sensors-default.xml", 0o644),
+    # The service links the V1 sensors interface. Android 14 vendor processes only
+    # have V2, so the Android 13 VNDK copy ships with it (it needs only common/fmq NDK).
+    "sensors/android.hardware.sensors-V1-ndk.so":
+        ("vendor/lib64/android.hardware.sensors-V1-ndk.so", 0o644),
 }
-# Health HAL: overwrite redroid's no-battery stub (same path) with Cuttlefish's HAL,
-# which reports a real battery (reused via redroid's existing health-default service).
 # GPS presence: hasSystemFeature(FEATURE_LOCATION_GPS) is true; no GNSS HAL is installed.
 GNSS_ASSETS = {
     "gnss/android.hardware.location.gps.xml":
         ("vendor/etc/permissions/android.hardware.location.gps.xml", 0o644),
 }
+# NFC presence: hasSystemFeature(FEATURE_NFC/_HCE/_HCEF) is true; no NFC HAL is installed.
 NFC_ASSETS = {
-    "nfc/android.hardware.nfc-service.cuttlefish":
-        ("vendor/bin/hw/android.hardware.nfc-service.cuttlefish", 0o755),
-    "nfc/nfc-service-cuttlefish.rc":  ("vendor/etc/init/nfc-service-cuttlefish.rc", 0o644),
-    "nfc/nfc-service-cuttlefish.xml": ("vendor/etc/vintf/manifest/nfc-service-cuttlefish.xml", 0o644),
     "nfc/android.hardware.nfc.xml":   ("vendor/etc/permissions/android.hardware.nfc.xml", 0o644),
-}
-LIGHTS_ASSETS = {
-    "lights/android.hardware.lights-service.example":
-        ("vendor/bin/hw/android.hardware.lights-service.example", 0o755),
-    "lights/lights-default.rc":  ("vendor/etc/init/lights-default.rc", 0o644),
-    "lights/lights-default.xml": ("vendor/etc/vintf/manifest/lights-default.xml", 0o644),
 }
 VIBRATOR_ASSETS = {
     "vibrator/android.hardware.vibrator-service.example":
@@ -1093,8 +1086,27 @@ def _build_image(a, p, propmap, base, ctx):
     if a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
     if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
     if a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
-    if a.lights:  hal_sets.append(("lights", LIGHTS_ASSETS))
-    if a.vibrator: hal_sets.append(("vibrator", VIBRATOR_ASSETS))
+    if a.lights:  print("    ! --lights installs nothing: the ported lights HAL failed on Android 14 and apps cannot detect it")
+    if a.vibrator:
+        hal_sets.append(("vibrator", VIBRATOR_ASSETS))
+        # The service links vibrator-V2-ndk; Android 14 ships it only under /system,
+        # which vendor processes cannot load. Copy the base's own library to /vendor.
+        lib = "android.hardware.vibrator-V2-ndk.so"
+        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+        try:
+            if not path_exists(cid, f"vendor/lib64/{lib}"):
+                data, mode = cp_bytes(cid, f"system/lib64/{lib}")
+                if data is None:
+                    sys.exit(f"--vibrator needs {lib} in the base image")
+                dst = os.path.join(ctx, "vendor/lib64", lib)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as target:
+                    target.write(data)
+                os.chmod(dst, 0o644)
+                df.append(f"COPY vendor/lib64/{lib} /vendor/lib64/{lib}")
+                print(f"    + /vendor/lib64/{lib} (vibrator interface for vendor processes)")
+        finally:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
     if a.camera_spoof: hal_sets.append(("camera", CAMERA_ASSETS))
     if a.fingerprint: hal_sets.append(("fingerprint", FINGERPRINT_ASSETS))
     for label, assets in hal_sets:
@@ -1246,8 +1258,8 @@ def main():
             s.add_argument("--sensors", action="store_true", help="inject profile-specific sensors with chip metadata and varying samples")
             s.add_argument("--health", action="store_true", help="simulate a battery (profile mAh) that drains and charges, read by the base health HAL")
             s.add_argument("--gnss", action="store_true", help="report a GPS feature (presence only, no GNSS HAL)")
-            s.add_argument("--nfc", action="store_true", help="inject the ported NFC HAL + FEATURE_NFC (Pixel-class devices)")
-            s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
+            s.add_argument("--nfc", action="store_true", help="report NFC and host card emulation features (presence only, no NFC HAL)")
+            s.add_argument("--lights", action="store_true", help="no effect; kept so existing commands still parse")
             s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
             s.add_argument("--audio", action="store_true", help="declare phone speaker and earpiece output ports")
             s.add_argument("--fingerprint", action="store_true",
