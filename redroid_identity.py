@@ -1031,6 +1031,10 @@ def _build_image(a, p, propmap, base, ctx):
         # them from WebGL), e.g. "Adreno (TM) 750"; gpu_name() keys the Vulkan ID table.
         gl_renderer = str(p.get("webgl_renderer") or gpu).strip()
         gl_vendor = p.get("webgl_vendor")
+        # GL_VERSION in the driver family's format; the ES version stays what the
+        # base's renderer implements (ANGLE 3.1, SwiftShader 3.0).
+        built = datetime.datetime.fromtimestamp(int(build_date(p)[1]), datetime.timezone.utc)
+        seed = int(_h(p, "gl-version"), 16)
         cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
         try:
             for f in GL_FILES:
@@ -1049,8 +1053,11 @@ def _build_image(a, p, propmap, base, ctx):
                 data, mode = cp_bytes(cid, f)
                 if data is None:
                     continue
-                patched = (gles_profile.patch_swiftshader_identity(data, gl_renderer, gl_vendor) if "swiftshader" in f
-                           else gles_profile.patch_angle_identity(data, gl_renderer, gl_vendor))
+                es = "3.0" if "swiftshader" in f else "3.1"
+                gl_version = gles_profile.driver_version(gl_renderer, es, seed, built)
+                patched = (gles_profile.patch_swiftshader_identity(data, gl_renderer, gl_vendor, gl_version)
+                           if "swiftshader" in f
+                           else gles_profile.patch_angle_identity(data, gl_renderer, gl_vendor, gl_version))
                 if patched is None:
                     print(f"    ! GLES identity unavailable for /{f} and {gl_renderer}")
                     continue

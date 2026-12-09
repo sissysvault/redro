@@ -345,9 +345,15 @@ same x86 container and avoiding special hardware:
   `Imagination Technologies` / `PowerVR Rogue GE8320` / `OpenGL ES 3.0` on the
   Android 11 Redmi 9A guest and `Qualcomm` / `Adreno (TM) 750` on the Android 14
   Galaxy S24 Ultra guest.
-- [ ] **GL version string** — ANGLE bases (Android 13 to 15) still report
-  `OpenGL ES 3.1.0 (ANGLE 2.1.1 git hash: ...)`; real drivers report strings
-  such as `OpenGL ES 3.2 V@0615.0`.
+- [x] **GL version string** — GL_VERSION follows the GPU family's driver
+  format (Adreno `V@…`, Mali `v1.r…`, PowerVR `build …`), generated per
+  profile, while its ES number stays what the renderer implements so engines
+  do not enable unsupported features. ANGLE's version and shading-language
+  loads are redirected to strings in an added read-only segment. Apps read
+  `OpenGL ES 3.0 build 1.14@5280093` on the Android 11 Redmi 9A guest and
+  `OpenGL ES 3.1 V@0756.83 (GIT@…) (Date:11/30/24)` and
+  `OpenGL ES 3.1 V@0831.13 …` on the Android 14 Galaxy S24 Ultra and
+  Android 15 OnePlus 13 guests.
 - [x] **Sensor metadata** — profile-specific chip/vendor names, device-specific sensor
   selection, and live-varying values for sensor-driven test scenarios.
 - [x] **Sensor characteristics** — the Android 13 sensors HAL returned the

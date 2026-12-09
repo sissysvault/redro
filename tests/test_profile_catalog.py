@@ -1,6 +1,7 @@
 import argparse
 from collections import Counter
 import contextlib
+import datetime
 import io
 import json
 import re
@@ -670,6 +671,32 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertEqual((offset % 0x1000, vaddr % 0x1000), (0, 0))
         self.assertEqual(bytes(patched[offset:offset + len(payload)]), payload)
         self.assertIsNone(gles_profile.patch_swiftshader_identity(bytes(elf), "PowerVR Rogue GE8320"))
+
+    def test_gl_version_uses_the_driver_format_but_the_renderers_es_version(self):
+        # "ANGLE" or "SwiftShader" in GL_VERSION is a tell, but engines parse the ES
+        # number to pick features, so it must stay what the renderer implements.
+        built = datetime.datetime(2024, 5, 1, tzinfo=datetime.timezone.utc)
+        adreno = gles_profile.driver_version("Adreno (TM) 750", "3.1", 12345, built)
+        self.assertRegex(adreno, r"^OpenGL ES 3\.1 V@0\d{3}\.\d+ \(GIT@[0-9a-f]{7}, Ic[0-9a-f]{10}, \d+\) \(Date:05/01/24\)$")
+        self.assertRegex(gles_profile.driver_version("Mali-G57 MC2", "3.0", 7, built),
+                         r"^OpenGL ES 3\.0 v1\.r\d+p[01]-01eac0\.[0-9a-f]{32}$")
+        self.assertRegex(gles_profile.driver_version("PowerVR Rogue GE8320", "3.0", 7, built),
+                         r"^OpenGL ES 3\.0 build 1\.1[345]@\d{7}$")
+        self.assertIsNone(gles_profile.driver_version("Unknown GPU", "3.1", 7, built))
+
+    def test_string_loads_become_equal_length_address_loads(self):
+        # x86-64: mov rbx, [r14+0x3488] -> lea rbx, [rip+disp]; x86: mov esi, [edi+0x2350]
+        # -> lea esi, [ebx+disp]. Equal lengths keep the following jump intact.
+        code = bytearray(b"\x90" * 0x1000 + bytes.fromhex("498b9e88340000") + b"\xeb\x00")
+        self.assertTrue(gles_profile._lea_for_load(code, 0x2000, 0x1000, None, 0x9000))
+        self.assertEqual(bytes(code[0x1000:0x1003]), bytes.fromhex("488d1d"))
+        self.assertEqual(struct.unpack_from("<i", code, 0x1003)[0], 0x9000 - 0x2007)
+        self.assertEqual(code[0x1007], 0xEB)
+        code = bytearray(b"\x90" * 0x1000 + bytes.fromhex("8bb750230000") + b"\xeb\x00")
+        self.assertTrue(gles_profile._lea_for_load(code, 0x2000, 0x1000, 0x5000, 0x9000))
+        self.assertEqual(bytes(code[0x1000:0x1002]), bytes.fromhex("8db3"))
+        self.assertEqual(struct.unpack_from("<i", code, 0x1002)[0], 0x4000)
+        self.assertFalse(gles_profile._lea_for_load(bytearray(b"\x90" * 0x1010), 0x1000, 0x1000, None, 0))
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)

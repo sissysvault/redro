@@ -1,6 +1,7 @@
 """Report profile GLES identity on known redroid ANGLE and SwiftShader builds."""
 
 import hashlib
+import re
 import struct
 from typing import NamedTuple, Optional
 
@@ -23,18 +24,73 @@ class _AngleLayout(NamedTuple):
     vendor_load: bytes
     vendor_ebx: Optional[int] = None
     text_delta: int = 0x1000
+    # getString's GL_VERSION and GL_SHADING_LANGUAGE_VERSION loads: (address, base)
+    # where base is None for x86-64 RIP-relative addressing, else the EBX value there.
+    version_load: Optional[tuple] = None
+    glsl_load: Optional[tuple] = None
 
 
 _ANGLE_BUILDS = {
-    _X86: _AngleLayout(0x4996C6, 0x2254, 0x4A252E, 0x4A25B5, b"\x8d\xb3", 0x75EA68),
-    _X86_64: _AngleLayout(0x4F2502, 0x3498, 0x4F9A2E, 0x4F9ABD, b"\x48\x8d\x1d"),
-    _X86_ANDROID_14: _AngleLayout(0x4A7E26, 0x2358, 0x4B1980, 0x4B1A09, b"\x8d\xb3", 0x796DC0),
-    _X86_64_ANDROID_14: _AngleLayout(0x4ED0C0, 0x3628, 0x4F52AD, 0x4F5341, b"\x48\x8d\x05"),
-    # The x86 jump table leaves the case address in EBX. The x86-64 case
-    # has no stack prologue and returns directly after loading RAX.
-    _X86_ANDROID_15: _AngleLayout(0x2EB920, 0x2A50, 0x2F7908, 0x2F797A, b"\x8d\x83", 0x2F7908),
-    _X86_64_ANDROID_15: _AngleLayout(0x346940, 0x3C78, 0x351395, None, b"\x48\x8d\x05", text_delta=0),
+    _X86: _AngleLayout(0x4996C6, 0x2254, 0x4A252E, 0x4A25B5, b"\x8d\xb3", 0x75EA68,
+                       version_load=(0x4A2594, 0x75EA68), glsl_load=(0x4A25A4, 0x75EA68)),
+    _X86_64: _AngleLayout(0x4F2502, 0x3498, 0x4F9A2E, 0x4F9ABD, b"\x48\x8d\x1d",
+                          version_load=(0x4F9A83, None), glsl_load=(0x4F9A95, None)),
+    _X86_ANDROID_14: _AngleLayout(0x4A7E26, 0x2358, 0x4B1980, 0x4B1A09, b"\x8d\xb3", 0x796DC0,
+                                  version_load=(0x4B19DE, 0x796DC0), glsl_load=(0x4B19EE, 0x796DC0)),
+    _X86_64_ANDROID_14: _AngleLayout(0x4ED0C0, 0x3628, 0x4F52AD, 0x4F5341, b"\x48\x8d\x05",
+                                     version_load=(0x4F52FC, None), glsl_load=(0x4F530E, None)),
+    # The x86 jump table leaves the case address in EBX; the GLSL compare branch
+    # keeps the GOT there. The x86-64 case has no stack prologue and returns
+    # directly after loading RAX.
+    _X86_ANDROID_15: _AngleLayout(0x2EB920, 0x2A50, 0x2F7908, 0x2F797A, b"\x8d\x83", 0x2F7908,
+                                  version_load=(0x2F795C, 0x2F795C), glsl_load=(0x2F7954, 0x5FEBB8)),
+    _X86_64_ANDROID_15: _AngleLayout(0x346940, 0x3C78, 0x351395, None, b"\x48\x8d\x05", text_delta=0,
+                                     version_load=(0x3513F7, None), glsl_load=(0x3513EF, None)),
 }
+
+
+def driver_version(renderer, es_version, seed, date):
+    """A GL_VERSION in the format of the GPU family's stock driver, or None.
+
+    es_version stays the version the renderer implements, so engines that parse
+    it do not enable unsupported features. date is a datetime of the build."""
+    name = renderer.lower()
+    h = seed
+    def hexs(n, shift):
+        return f"{(h >> shift) % (16 ** n):0{n}x}"
+    if name.startswith("adreno"):
+        series = int(re.search(r"(\d)\d\d", renderer)[1]) if re.search(r"\d\d\d", renderer) else 7
+        driver = {6: 615, 7: 744, 8: 819}.get(series, 744) + h % 40
+        built = date.strftime("%m/%d/%y")
+        return (f"OpenGL ES {es_version} V@0{driver}.{h % 90 + 1} (GIT@{hexs(7, 8)}, "
+                f"Ic{hexs(10, 40)}, {int(date.timestamp()) - h % 4000000}) (Date:{built})")
+    if name.startswith(("mali", "immortalis")):
+        newer = re.search(r"G(7\d\d|6[1-9]\d)", renderer) is not None
+        release = (44 if newer else 32) + h % 6
+        return f"OpenGL ES {es_version} v1.r{release}p{h % 2}-01eac0.{hexs(32, 4)}"
+    if name.startswith("powervr"):
+        return f"OpenGL ES {es_version} build 1.{13 + h % 3}@{5000000 + h % 1000000}"
+    if "xclipse" in name:
+        return f"OpenGL ES {es_version} (ANGLE 2.1.{h % 900 + 100} git hash: {hexs(12, 16)})"
+    return None
+
+
+def _lea_for_load(data, address, text_delta, base, target):
+    """Replace a 'mov reg, [base + disp32]' load with 'lea reg, <target>' of equal length."""
+    offset = address - text_delta
+    if base is None:   # x86-64: REX.W 8B /r disp32 -> REX.W 8D /r [rip + disp32]
+        rex, opcode, modrm = data[offset:offset + 3]
+        if opcode != 0x8B or rex & 0xF8 != 0x48 or modrm >> 6 != 2:
+            return False
+        register = ((rex >> 2) & 1) << 3 | (modrm >> 3) & 7
+        code = bytes((0x48 | (register >> 3) << 2, 0x8D, 0x05 | (register & 7) << 3))
+        data[offset:offset + 7] = code + struct.pack("<i", target - (address + 7))
+    else:              # x86: 8B /r disp32 -> 8D /r [ebx + disp32]
+        opcode, modrm = data[offset:offset + 2]
+        if opcode != 0x8B or modrm >> 6 != 2:
+            return False
+        data[offset:offset + 6] = bytes((0x8D, 0x83 | (modrm & 0x38))) + struct.pack("<i", target - base)
+    return True
 
 
 def _gpu_vendor(renderer):
@@ -93,7 +149,7 @@ def _append_readonly_segment(data, payload):
     return patched, vaddr
 
 
-def patch_swiftshader_identity(data, renderer, vendor=None):
+def patch_swiftshader_identity(data, renderer, vendor=None, version=None):
     """Return patched legacy SwiftShader GLES, or None for an unrecognized build or GPU.
 
     The version strings lose their SwiftShader suffix but keep ES 3.0, which is what
@@ -104,7 +160,8 @@ def patch_swiftshader_identity(data, renderer, vendor=None):
     layout = _SWIFTSHADER_BUILDS.get(hashlib.sha256(data).hexdigest())
     if vendor is None or layout is None:
         return None
-    strings = [s.encode("ascii") + b"\0" for s in (vendor, renderer, "OpenGL ES 3.0", "OpenGL ES GLSL ES 3.00")]
+    version = version or "OpenGL ES 3.0"
+    strings = [s.encode("ascii") + b"\0" for s in (vendor, renderer, version, "OpenGL ES GLSL ES 3.00")]
     patched, base_address = _append_readonly_segment(data, b"".join(strings))
     if patched is None:
         return None
@@ -117,7 +174,7 @@ def patch_swiftshader_identity(data, renderer, vendor=None):
     return bytes(patched)
 
 
-def patch_angle_identity(data, renderer, vendor=None):
+def patch_angle_identity(data, renderer, vendor=None, version=None):
     """Return a patched ANGLE binary, or None for an unrecognized build or GPU."""
     vendor = vendor or _gpu_vendor(renderer)
     if vendor is None or not vendor.isascii() or not renderer.isascii() or not renderer.isprintable():
@@ -159,4 +216,14 @@ def patch_angle_identity(data, renderer, vendor=None):
     patched = bytearray(data)
     patched[init:init + len(init_patch)] = init_patch
     patched[vendor_case:vendor_case + len(vendor_code)] = vendor_code
+    if version and layout.version_load and layout.glsl_load:
+        glsl = re.sub(r"^OpenGL ES (\d)\.(\d).*", r"OpenGL ES GLSL ES \1.\g<2>0", version)
+        payload = version.encode("ascii") + b"\0" + glsl.encode("ascii") + b"\0"
+        patched, address = _append_readonly_segment(bytes(patched), payload)
+        if patched is None:
+            return None
+        targets = (address, address + len(version) + 1)
+        for (load, base), target in zip((layout.version_load, layout.glsl_load), targets):
+            if not _lea_for_load(patched, load, layout.text_delta, base, target):
+                return None
     return bytes(patched)
