@@ -227,3 +227,81 @@ def patch_angle_identity(data, renderer, vendor=None, version=None):
             if not _lea_for_load(patched, load, layout.text_delta, base, target):
                 return None
     return bytes(patched)
+
+
+def _sections(data):
+    """{name: (address, offset, size)} from the ELF section headers."""
+    is64 = data[4] == 2
+    if is64:
+        shoff = struct.unpack_from("<Q", data, 0x28)[0]
+        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
+        fmt, fields = "<IIQQQQ", (0, 3, 4, 5)
+    else:
+        shoff = struct.unpack_from("<I", data, 0x20)[0]
+        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
+        fmt, fields = "<IIIIII", (0, 3, 4, 5)
+    headers = [struct.unpack_from(fmt, data, shoff + i * shentsize) for i in range(shnum)]
+    names = headers[shstrndx]
+    result = {}
+    for h in headers:
+        start = names[4] + h[fields[0]]
+        result[data[start:data.index(b"\0", start)].decode()] = (h[fields[1]], h[fields[2]], h[fields[3]])
+    return result
+
+
+def _string_loads(data, literal):
+    """(file offset of literal, [(displacement offset, base address)]) for instructions that
+    load its address: x86-64 RIP-relative lea, or x86 lea reg, [ebx + disp] with EBX = GOT."""
+    if not data.startswith(b"\x7fELF") or len(data) < 0x40:
+        return None, []
+    sections = _sections(data)
+    offset = data.find(literal + b"\0")
+    if offset < 0 or data.find(literal + b"\0", offset + 1) >= 0 or ".text" not in sections:
+        return None, []
+    address = next((va + offset - off for va, off, size in sections.values() if off <= offset < off + size and va), None)
+    if address is None:
+        return None, []
+    text_va, text_off, text_size = sections[".text"]
+    sites = []
+    if data[4] == 2:
+        for i in range(text_off, text_off + text_size - 7):
+            if (data[i] & 0xFB) == 0x48 and data[i + 1] == 0x8D and (data[i + 2] & 0xC7) == 0x05:
+                if text_va + (i - text_off) + 7 + struct.unpack_from("<i", data, i + 3)[0] == address:
+                    sites.append((i + 3, text_va + (i - text_off) + 7))
+    else:
+        got = sections.get(".got.plt", (None,))[0]
+        if got is None:
+            return None, []
+        for i in range(text_off, text_off + text_size - 6):
+            if data[i] == 0x8D and (data[i + 1] & 0xC7) == 0x83:
+                if (got + struct.unpack_from("<i", data, i + 2)[0]) & 0xFFFFFFFF == address:
+                    sites.append((i + 2, got))
+    return offset, sites
+
+
+def redirect_string(data, old, new):
+    """Point the single instruction that loads the literal old at a new string.
+
+    The new string lives in an added read-only segment, so it may be longer than old.
+    Returns None unless exactly one such load exists."""
+    offset, sites = _string_loads(data, old)
+    if len(sites) != 1:
+        return None
+    patched, target = _append_readonly_segment(data, new + b"\0")
+    if patched is None:
+        return None
+    field, base = sites[0]
+    struct.pack_into("<i", patched, field, target - base)
+    patched[offset:offset + len(old)] = bytes(len(old))
+    return bytes(patched)
+
+
+def drop_backend_suffix(data):
+    """SwiftShader formats deviceName as "%s (%s)", appending its compiler backend
+    ("(LLVM 10.0.0)"). With a single use of that format, print the name alone."""
+    offset, sites = _string_loads(data, b"%s (%s)")
+    if len(sites) != 1:
+        return None
+    patched = bytearray(data)
+    patched[offset:offset + 7] = b"%s" + bytes(5)
+    return bytes(patched)

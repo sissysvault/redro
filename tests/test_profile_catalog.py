@@ -781,6 +781,16 @@ esac
             redro.main()
         self.assertTrue(any(arg.endswith(f"_fps={redro.DEFAULT_RENDER_FPS}") for arg in run.call_args.args[0]))
 
+    def test_vulkan_device_names_match_the_driver(self):
+        # Vulkan deviceName differs from GL_RENDERER for some GPUs and can be longer
+        # than SwiftShader's 18-byte literal, so it is loaded from an added segment.
+        self.assertEqual(redro.vulkan_device_name({"webgl_renderer": "Immortalis-G720 MC12"}, "Immortalis-G720"),
+                         "Mali-G720-Immortalis")
+        self.assertEqual(redro.vulkan_device_name({"webgl_renderer": "Mali-G57 MC2"}, "Mali-G57"), "Mali-G57")
+        self.assertEqual(redro.vulkan_device_name({"webgl_renderer": "Adreno (TM) 750"}, "Adreno 750"), "Adreno (TM) 750")
+        self.assertEqual(redro.gpu_vulkan_ids({}, "PowerVR B-Series"), (0x1010, 0x35010101))
+        self.assertIsNone(gles_profile.redirect_string(b"not an ELF file", b"SwiftShader Device", b"x"))
+
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
         args = ["redroid_identity.py", "run", profile["id"], "--name", "storage-test"]

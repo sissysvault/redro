@@ -422,7 +422,22 @@ GPU_VULKAN_IDS = {
     "immortalis-g720": (0x13B5, 0xC8700000),
     "xclipse 920": (0x144D, 0x000073A0),
     "samsung xclipse 920": (0x144D, 0x000073A0),
+    # vulkan.gpuinfo.org report 36992 and driver logs: PowerVR BXM-8-256.
+    "powervr b-series": (0x1010, 0x35010101),
+    "powervr b-series bxm-8-256": (0x1010, 0x35010101),
 }
+
+# Vulkan names that differ from the GL renderer (vulkan.gpuinfo.org reports).
+GPU_VULKAN_NAMES = {"immortalis-g720": "Mali-G720-Immortalis"}
+
+def vulkan_device_name(p, gpu):
+    """deviceName as the device's Vulkan driver reports it."""
+    key = re.sub(r"\s+mc\d+$", "", gpu.lower()).strip()
+    if key in GPU_VULKAN_NAMES:
+        return GPU_VULKAN_NAMES[key]
+    if key.startswith(("mali-", "immortalis-")):
+        return gpu                                   # Mali drivers omit the core count
+    return str(p.get("webgl_renderer") or gpu).strip()
 
 def gpu_vulkan_ids(p, gpu):
     def parse(value):
@@ -758,6 +773,19 @@ def patch_gl(path, gpu, p):
             id_hits = 1
 
     string_hits = 0
+    # VkPhysicalDeviceProperties.deviceName comes from one literal; longer real names
+    # (e.g. "Mali-G720-Immortalis") are loaded from an added segment instead.
+    name = vulkan_device_name(p, gpu).encode()
+    if len(name) > len(b"SwiftShader Device"):
+        redirected = gles_profile.redirect_string(b, b"SwiftShader Device", name)
+        if redirected is not None:
+            b, string_hits = redirected, 1
+    elif b"SwiftShader Device" in b:
+        string_hits = b.count(b"SwiftShader Device")
+        b = b.replace(b"SwiftShader Device", name.ljust(len(b"SwiftShader Device"), b"\x00"))
+    unsuffixed = gles_profile.drop_backend_suffix(b)
+    if unsuffixed is not None:
+        b = unsuffixed
     for old in (b"SwiftShader Device", b"SwiftShader driver", b"Swiftshader Pastel"):
         hits = b.count(old)
         if hits:

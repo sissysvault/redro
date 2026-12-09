@@ -223,7 +223,15 @@ same x86 container and avoiding special hardware:
   vivo X100 and Moto G54 Android 14 guests reported 120 Hz and a 7.33 ms
   deadline while frame callbacks arrived every 33.3 ms, with no crash-looping
   service. Vulkan IDs now cover the Xclipse 920, Mali-G715 and
-  Immortalis-G720; the PowerVR B-Series still needs IDs.
+  Immortalis-G720.
+- [x] **Vulkan device name** — `deviceName` follows the driver's name
+  (`Adreno (TM) 750`, `Mali-G720-Immortalis`, `PowerVR B-Series BXM-8-256`)
+  without SwiftShader's `(LLVM 10.0.0)` backend suffix. Names longer than
+  SwiftShader's literal are loaded from an added read-only segment. The
+  PowerVR BXM-8-256 uses vendor `0x1010` and device `0x35010101`.
+  `cmd gpu vkjson` on the Android 14 vivo X100, Moto G54 and Galaxy S24 Ultra
+  guests reported these names and IDs.
+  [Vulkan report for a BXM-8-256 device](https://vulkan.gpuinfo.org/displayreport.php?id=36992)
 - [x] **GPS feature** — `--gnss` declares the location and GPS features; an
   app on the Android 14 guest saw the GPS feature. The ported GNSS HAL, which
   failed to load on Android 14, is no longer installed.
