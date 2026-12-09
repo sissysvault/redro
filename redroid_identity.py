@@ -36,6 +36,7 @@ import sensor_metadata
 import block_rootfs
 from camera_profile import camera_ids_for_profile
 from display_profile import refresh_rate_bits
+import memory_profile
 from memory_profile import ram_mib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -752,6 +753,20 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    + /system/etc/archspoof/{arch} (app-scoped uname)")
         finally:
             subprocess.run(["docker", "rm", cid], capture_output=True)
+    if profile_ram is not None:
+        binary = os.path.join(ctx, memory_profile.MEMINFO_BINARY)
+        os.makedirs(os.path.dirname(binary), exist_ok=True)
+        try:
+            memory_profile.build_meminfo_helper(binary)
+        except Exception as e:
+            sys.exit(f"/proc/meminfo layer failed: {e}")
+        rc = os.path.join(ctx, memory_profile.MEMINFO_RC)
+        os.makedirs(os.path.dirname(rc), exist_ok=True)
+        with open(rc, "w") as target:
+            target.write(memory_profile.meminfo_rc(profile_ram, arm64=not a.no_arch_spoof))
+        os.chmod(rc, 0o644)
+        copied += [memory_profile.MEMINFO_BINARY, memory_profile.MEMINFO_RC]
+        print(f"    + /{memory_profile.MEMINFO_BINARY} (/proc/meminfo reports {profile_ram} MiB to apps)")
     if a.audio:
         source = audio_profile.PRIMARY_POLICY
         cid = subprocess.run(["docker", "create", a.base], check=True,

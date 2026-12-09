@@ -25,6 +25,13 @@ CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
 
 
 class ProfileCatalogTest(unittest.TestCase):
+    def setUp(self):
+        # Docker is mocked in build tests; stage a placeholder for the compiled helper.
+        helper = patch.object(redro.memory_profile, "build_meminfo_helper",
+                              side_effect=lambda output: Path(output).write_bytes(b"helper"))
+        helper.start()
+        self.addCleanup(helper.stop)
+
     def test_android_11_framework_methods_retain_the_test_api_flag(self):
         methods = (
             (["getCameraIdList()[Ljava/lang/String;"], lambda path: patch_camera_manager_smali(path, ("0", "1"))),

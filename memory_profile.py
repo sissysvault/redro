@@ -1,6 +1,9 @@
-"""Apply a profile's RAM capacity to app-facing ActivityManager queries."""
+"""Apply a profile's RAM capacity to app-facing ActivityManager queries and /proc/meminfo."""
 
+import os
 import re
+import shutil
+import subprocess
 
 
 ACTIVITY_MANAGER = "Landroid/app/ActivityManager;"
@@ -67,3 +70,36 @@ def patch_memory_smali(path, capacity_mib, api):
 .end method
 """
     path.write_text(text.rstrip() + "\n\n" + wrapper)
+
+
+MEMINFO_SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "meminfo_fuse.c")
+MEMINFO_BINARY = "system/bin/redro-meminfo"
+MEMINFO_RC = "system/etc/init/zz_redro_meminfo.rc"
+
+
+def build_meminfo_helper(output):
+    """Compile the freestanding x86-64 /proc/meminfo FUSE server; no static libc needed."""
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    if not compiler:
+        raise RuntimeError("Profile RAM in /proc/meminfo requires gcc or cc to build redro-meminfo")
+    result = subprocess.run([compiler, "-static", "-nostdlib", "-ffreestanding", "-fno-stack-protector",
+                             "-fno-pie", "-no-pie", "-O2", "-s", MEMINFO_SOURCE, "-o", output],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(f"redro-meminfo did not build:\n{result.stderr.strip()[-1500:]}")
+    os.chmod(output, 0o755)
+
+
+def meminfo_rc(capacity_mib, arm64):
+    """Start the server before zygote so app processes inherit the /proc/meminfo bind."""
+    mode = " arm64" if arm64 else ""
+    return f"""# Serve the profile's RAM through /proc/meminfo to app and shell UIDs.
+service redro_meminfo /system/bin/redro-meminfo {capacity_mib * 1024} /dev/.redro-meminfo{mode}
+    user root
+    group root
+    oneshot
+    seclabel u:r:init:s0
+
+on post-fs-data
+    start redro_meminfo
+"""

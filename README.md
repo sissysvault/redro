@@ -92,8 +92,12 @@ Set `"ram_mb": 8192` to report 8 GiB through Android's
 `ActivityManager.getMemoryInfo()`. This field is in MiB and overrides the
 catalog's coarse `device_memory` value. Memory availability and thresholds
 retain their proportions relative to the configured total. Builds with profile
-RAM data need `baksmali` and `smali`. Kernel memory accounting, process limits,
-and `/proc/meminfo` continue to reflect the guest's actual resources.
+RAM data need `baksmali` and `smali`. The same builds serve the profile's
+`MemTotal`, with proportional memory fields, through `/proc/meminfo` to app and
+shell UIDs; system UIDs read the guest's real values. This layer is a small
+FUSE server compiled with `gcc` at build time and needs `/dev/fuse` in the
+guest. Kernel memory accounting and process limits continue to reflect the
+guest's actual resources.
 
 ## Layers (what each one simulates)
 
@@ -123,7 +127,7 @@ and `/proc/meminfo` continue to reflect the guest's actual resources.
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **Data capacity** (`storage_gb`) | Android reports the capacity of the profile's own `/data` filesystem | Sparse ext4 image on a loop-backed Docker volume |
-| **App memory** (`ram_mb`) | The profile's memory total and proportional memory state through `ActivityManager` | App-UID framework override |
+| **App memory** (`ram_mb`) | The profile's memory total and proportional memory state through `ActivityManager` and `/proc/meminfo` | App-UID framework override; UID-aware FUSE file bound over `/proc/meminfo` |
 | **GMS check-in** (`--gms-checkin`) | retry first-boot GSF check-in until an Android ID is recorded | init service (requires GMS and validated network) |
 
 The ported HALs are standard AOSP reference implementations extracted from a public
@@ -266,9 +270,13 @@ same x86 container and avoiding special hardware:
 - [ ] **Brand build properties** — `ro.build.user` is `android-build` and
   `ro.build.display.id` is the build ID for every brand, which matches
   Pixels only. Samsung profiles also lack `ro.chipname`.
-- [ ] **Kernel memory view** — the reference guest reported 8,131,780 kB
-  through `/proc/meminfo`. Profile RAM currently applies to
-  `ActivityManager.getMemoryInfo()` in apps.
+- [x] **Kernel memory view** — `/proc/meminfo` reports the profile's RAM to
+  app and shell UIDs through a FUSE file bound over it. Other fields keep
+  their real proportions, ARM profiles drop the x86 `DirectMap` lines and
+  report the ARM64 vmalloc size, and system UIDs keep the real values for
+  low-memory handling. On the Android 11 Redmi 9A guest, an app read
+  2,097,152 kB, matching `ActivityManager`, while root read the guest's
+  2,511,428 kB.
 - [x] **Catalog CPU counts** — the generated ARM `/proc/cpuinfo` has the
   configured count for all 154 catalog entries, including the nine-core
   Tensor G3 and ten-core Exynos 2400e. Unmapped chipsets use generic core
