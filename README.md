@@ -34,6 +34,8 @@ real, and a long roadmap ahead of it.
 # list the device pool (native profiles, or a 154-device mobile_fingerprints.json pool)
 python3 redroid_identity.py list
 python3 redroid_identity.py list --from mobile_fingerprints.json --sdk 33
+# the 104 catalog profiles with a real Android 14 fingerprint, for one Android 14 base
+python3 redroid_identity.py list --from mobile_fingerprints_a14.json
 
 # preview exactly what a profile sets
 python3 redroid_identity.py preview pixel7_a13
