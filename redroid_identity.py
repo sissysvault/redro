@@ -708,6 +708,13 @@ CAMERA_ASSETS = {
         ("vendor/etc/permissions/android.hardware.camera.xml", 0o644),
 }
 
+# Fingerprint presence: hasSystemFeature(FEATURE_FINGERPRINT) is true. No biometric
+# HAL is installed, so enrollment and authentication are unavailable.
+FINGERPRINT_ASSETS = {
+    "fingerprint/android.hardware.fingerprint.xml":
+        ("vendor/etc/permissions/android.hardware.fingerprint.xml", 0o644),
+}
+
 GL_FILES = ["vendor/lib64/hw/vulkan.pastel.so", "vendor/lib/hw/vulkan.pastel.so"]
 GLES_FILES = ["vendor/lib64/egl/libGLESv2_angle.so", "vendor/lib/egl/libGLESv2_angle.so",
               "system/lib64/libGLESv2_angle.so", "system/lib/libGLESv2_angle.so",
@@ -1079,6 +1086,7 @@ def _build_image(a, p, propmap, base, ctx):
     if a.lights:  hal_sets.append(("lights", LIGHTS_ASSETS))
     if a.vibrator: hal_sets.append(("vibrator", VIBRATOR_ASSETS))
     if a.camera_spoof: hal_sets.append(("camera", CAMERA_ASSETS))
+    if a.fingerprint: hal_sets.append(("fingerprint", FINGERPRINT_ASSETS))
     for label, assets in hal_sets:
         for asset, (dest, mode) in assets.items():
             src = os.path.join(ASSETS_DIR, asset)
@@ -1237,6 +1245,8 @@ def main():
             s.add_argument("--lights", action="store_true", help="inject the ported lights HAL (notification LED/backlight)")
             s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
             s.add_argument("--audio", action="store_true", help="declare phone speaker and earpiece output ports")
+            s.add_argument("--fingerprint", action="store_true",
+                           help="report a fingerprint sensor feature (presence only, no biometric HAL)")
             s.add_argument("--camera-spoof", action="store_true",
                            help="declare camera features and use profile IDs if Camera2 reports none")
             s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")

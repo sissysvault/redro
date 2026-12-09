@@ -698,6 +698,29 @@ class ProfileCatalogTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<i", code, 0x1002)[0], 0x4000)
         self.assertFalse(gles_profile._lea_for_load(bytearray(b"\x90" * 0x1010), 0x1000, 0x1000, None, 0))
 
+    def test_fingerprint_flag_declares_only_the_feature(self):
+        # Apps check hasSystemFeature(FEATURE_FINGERPRINT); no biometric HAL is shipped.
+        staged = {}
+
+        def run_docker(command, **_kwargs):
+            if command[1] == "build":
+                xml = Path(command[-1], "vendor/etc/permissions/android.hardware.fingerprint.xml")
+                staged["xml"] = xml.read_text() if xml.exists() else None
+                staged["hal"] = list(Path(command[-1]).rglob("*biometrics*"))
+            return subprocess.CompletedProcess(command, 0, "test-id", "")
+
+        with (
+            patch("sys.argv", ["redroid_identity.py", "build", "pixel7_a13", "--no-arch-spoof", "--fingerprint"]),
+            patch.object(redro, "extract", return_value={"system/build.prop": "ro.build.version.sdk=33\n"}),
+            patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+            patch.object(redro.abi_framework, "patch_framework_jar"),
+            patch.object(redro.subprocess, "run", side_effect=run_docker),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            redro.main()
+        self.assertIn('<feature name="android.hardware.fingerprint" />', staged["xml"])
+        self.assertEqual(staged["hal"], [])
+
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
         args = ["redroid_identity.py", "run", profile["id"], "--name", "storage-test"]

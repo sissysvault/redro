@@ -124,6 +124,7 @@ guest's actual resources.
 | **Lights** (`--lights`) | notification LED / backlight HAL | lights HAL |
 | **Vibrator** (`--vibrator`) | One software vibrator for Android's haptics APIs | Cuttlefish AIDL vibrator service |
 | **Phone audio** (`--audio`) | Speaker and earpiece outputs with the primary mix's declared sample rates | Primary AudioPolicy device ports and routes |
+| **Fingerprint presence** (`--fingerprint`) | `PackageManager` reports `FEATURE_FINGERPRINT`; no biometric HAL, so `FingerprintManager.isHardwareDetected()` stays false | Vendor permission XML |
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
 | **Data capacity** (`storage_gb`) | Android reports the capacity of the profile's own `/data` filesystem | Sparse ext4 image on a loop-backed Docker volume |
@@ -315,6 +316,10 @@ same x86 container and avoiding special hardware:
   and `lo`, Wi-Fi and Bluetooth were off, the SIM state was empty, and the
   reported mobile network type was `Unknown`. Earpiece routing and radio
   behavior still need runtime verification.
+- [x] **Fingerprint feature** — `--fingerprint` declares the fingerprint
+  sensor feature. An app on the Android 14 Galaxy S24 Ultra guest received
+  `true` from `hasSystemFeature(FEATURE_FINGERPRINT)`; no biometric HAL is
+  installed, so enrollment and authentication are unavailable.
 - [x] **Phone audio enumeration** — with `--audio`, an Android 15 app
   enumerated an earpiece and speaker. Both ports reported the primary mix's
   44.1 kHz sample rate.

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Feature flag only: PackageManager reports a fingerprint sensor. No biometric HAL is installed. -->
+<permissions>
+    <feature name="android.hardware.fingerprint" />
+</permissions>
