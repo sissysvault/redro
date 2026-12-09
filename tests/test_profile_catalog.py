@@ -549,12 +549,15 @@ class ProfileCatalogTest(unittest.TestCase):
 
     def _check_native_bridge_build(self, props, files, translator):
         staged = {}
+        # libnb.so is a symlink on stock bases, so presence is checked without reading it.
+        exists = patch.object(redro, "path_exists",
+                              side_effect=lambda _cid, path: translator and path == "system/lib64/libnb.so")
+        exists.start()
+        self.addCleanup(exists.stop)
 
         def cp_bytes(_cid, path):
             if path in files:
                 return files[path].encode(), 0o644
-            if path == "system/lib64/libnb.so" and translator:
-                return b"bridge", 0o644
             return (b"framework", 0o644) if path.endswith(".jar") else (None, None)
 
         def run_docker(command, **_kwargs):
@@ -615,6 +618,23 @@ class ProfileCatalogTest(unittest.TestCase):
         keys = redro.identity_keys("system/build.prop", "system", oneplus)
         self.assertEqual((keys["ro.build.user"], keys["ro.build.display.id"]),
                          ("android-build", oneplus["build_id"]))
+
+    def test_soc_properties_name_the_profile_chipset(self):
+        # Build.SOC_MANUFACTURER / SOC_MODEL read "unknown" on stock Redroid; Android 12+
+        # phones report their vendor code and part number.
+        self.assertEqual(redro.soc_identity("MediaTek Dimensity 8100-Ultra")["model"], "MT6895")
+        self.assertEqual(redro.soc_identity("Qualcomm Snapdragon 8 Gen 3")["platform"], "pineapple")
+        self.assertIsNone(redro.soc_identity("Unknown Chip 1"))
+        pool = redro.load_pool(CATALOG)
+        s24 = next(dict(p, baseband="b") for p in pool if p["chipset"] == "Snapdragon 8 Gen 3" and p["sdk"] == "34")
+        keys = redro.identity_keys("vendor/build.prop", "vendor", s24)
+        self.assertEqual((keys["ro.soc.manufacturer"], keys["ro.soc.model"], keys["ro.board.platform"]),
+                         ("QTI", "SM8650", "pineapple"))
+        # ro.soc.* first appeared in Android 12; an Android 11 phone has only the platform.
+        android11 = next(dict(p, baseband="b") for p in pool if p["sdk"] == "30")
+        keys = redro.identity_keys("vendor/build.prop", "vendor", android11)
+        self.assertNotIn("ro.soc.model", keys)
+        self.assertIn("ro.board.platform", keys)
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)

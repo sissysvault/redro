@@ -42,6 +42,7 @@ from memory_profile import ram_mib
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
 SOCS = os.path.join(HERE, "socs.json")
+SOC_IDENTITY = os.path.join(HERE, "soc_identity.json")
 DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
 ANDROID_11_BOOT_IMAGE = "/apex/com.android.art/javalib/boot.art"
 HIDE_ROOT_RC = "system/etc/init/zz_redro_hide_root.rc"
@@ -275,9 +276,36 @@ def identity_keys(path, part, p):
             # "unknown"), so they're injected via androidboot.* in cmd_run instead.
             "gsm.version.baseband": p["baseband"],
         })
+        d.update(soc_keys(p))
     return d
 
 import hashlib
+
+def soc_identity(chipset, table=None):
+    """Look up a catalog chipset name, ignoring vendor prefixes and variant suffixes."""
+    if table is None:
+        with open(SOC_IDENTITY) as f:
+            table = json.load(f)
+    name = re.sub(r"^(Qualcomm|MediaTek|Samsung|Google)\s+", "", (chipset or "").strip())
+    name = re.sub(r"\s+[45]G$", "", name)
+    while name:
+        if name in table and not name.startswith("_"):
+            return table[name]
+        shorter = re.sub(r"[\s-]+[^\s-]+$", "", name)  # "8100-Max" -> "8100", "G99 Ultimate" -> "G99"
+        if shorter == name:
+            break
+        name = shorter
+    return None
+
+def soc_keys(p):
+    """Vendor SoC properties; Android 12 introduced ro.soc.*, older releases set only the platform."""
+    soc = soc_identity(p.get("chipset"))
+    if soc is None:
+        return {}
+    keys = {"ro.board.platform": soc["platform"]}
+    if int(p["sdk"]) >= 31:
+        keys.update({"ro.soc.manufacturer": soc["manufacturer"], "ro.soc.model": soc["model"]})
+    return keys
 
 def brand_build_keys(p):
     """ro.build.user/host/display.id in the format each brand's stock firmware uses.
@@ -558,6 +586,10 @@ def write_ctx_file(ctx, path, text, mode):
     with open(dst, "w") as target:
         target.write(text)
     os.chmod(dst, mode)
+
+def path_exists(cid, path):
+    """True for any entry, including symlinks such as libnb.so -> libndk_translation.so."""
+    return subprocess.run(["docker", "cp", f"{cid}:/{path}", "-"], capture_output=True).returncode == 0
 
 def dir_mode(cid, path):
     """Permission bits of a directory in a stopped container, or None if absent."""
@@ -854,8 +886,7 @@ def _build_image(a, p, propmap, base, ctx):
         cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
         try:
             # Stock Redroid 15 names libnb.so but ships no translator; load nothing there.
-            bridge_present = any(cp_bytes(cid, f"system/{lib}/{native_bridge}")[0] is not None
-                                 for lib in ("lib64", "lib"))
+            bridge_present = any(path_exists(cid, f"system/{lib}/{native_bridge}") for lib in ("lib64", "lib"))
             zygotes = 0
             for rc in ZYGOTE_RCS if bridge_present else ():
                 data, mode = cp_bytes(cid, rc)

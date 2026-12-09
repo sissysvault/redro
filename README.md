@@ -292,9 +292,13 @@ same x86 container and avoiding special hardware:
   nubia and ZTE keep the AOSP `android-build` user until recent stock
   samples are available. Display IDs for Nothing, Infinix and Tecno use
   firmware version strings that the catalog does not record.
-- [ ] **SoC identity** — Redroid leaves `ro.soc.manufacturer` and
-  `ro.soc.model` unset and `ro.board.platform` empty, so `Build.SOC_MODEL`
-  reads `unknown` instead of values such as `QTI` and `SM8650`.
+- [x] **SoC identity** — `ro.soc.manufacturer`, `ro.soc.model` and
+  `ro.board.platform` come from `soc_identity.json` for 146 of the 154
+  profiles; Android 11 profiles set only the platform, as `ro.soc.*` arrived
+  in Android 12. The Galaxy S24 Ultra guest reported `QTI`, `SM8650` and
+  `pineapple` with display, camera, GLES and memory checks unchanged.
+  Entries marked `verify` and the Dimensity 7020/7025/7030, Snapdragon 4 Gen 2,
+  Snapdragon 7 Gen 1 AE and Unisoc SC9863A profiles need stock values.
 - [x] **Kernel memory view** — `/proc/meminfo` reports the profile's RAM to
   app and shell UIDs through a FUSE file bound over it. Other fields keep
   their real proportions, ARM profiles drop the x86 `DirectMap` lines and
