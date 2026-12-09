@@ -44,6 +44,7 @@ PROFILE_DIR = os.path.join(HERE, "profiles")
 SOCS = os.path.join(HERE, "socs.json")
 DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
 ANDROID_11_BOOT_IMAGE = "/apex/com.android.art/javalib/boot.art"
+HIDE_ROOT_RC = "system/etc/init/zz_redro_hide_root.rc"
 
 # Published redroid releases by Android SDK. Android 12L (32) needs a custom base.
 REDROID_RELEASES = {
@@ -506,6 +507,13 @@ def cp_bytes(cid, path):
     m = tf.getmembers()[0]
     return tf.extractfile(m).read(), (m.mode & 0o777)
 
+def dir_mode(cid, path):
+    """Permission bits of a directory in a stopped container, or None if absent."""
+    r = subprocess.run(["docker","cp",f"{cid}:/{path}","-"], capture_output=True)
+    if r.returncode: return None
+    m = tarfile.open(fileobj=io.BytesIO(r.stdout)).getmembers()[0]
+    return m.mode & 0o777 if m.isdir() else None
+
 def patch_disp_token(path, old=b"redroid_", new=b"display_"):
     with open(path, "rb") as source:
         data = source.read()
@@ -767,6 +775,22 @@ def _build_image(a, p, propmap, base, ctx):
         os.chmod(rc, 0o644)
         copied += [memory_profile.MEMINFO_BINARY, memory_profile.MEMINFO_RC]
         print(f"    + /{memory_profile.MEMINFO_BINARY} (/proc/meminfo reports {profile_ram} MiB to apps)")
+    # Redroid ships a setuid su in /system/xbin. Android 13+ bases keep that
+    # directory closed to app UIDs; close it on bases where apps can traverse it.
+    cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+    try:
+        xbin = dir_mode(cid, "system/xbin")
+    finally:
+        subprocess.run(["docker", "rm", cid], capture_output=True)
+    if xbin is not None and xbin & 0o007:
+        rc = os.path.join(ctx, HIDE_ROOT_RC)
+        os.makedirs(os.path.dirname(rc), exist_ok=True)
+        with open(rc, "w") as target:
+            target.write("# Hide /system/xbin/su from app UIDs, as Android 13+ Redroid bases do.\n"
+                         "on post-fs-data\n    chmod 0750 /system/xbin\n")
+        os.chmod(rc, 0o644)
+        copied.append(HIDE_ROOT_RC)
+        print(f"    + /{HIDE_ROOT_RC} (/system/xbin {xbin:o} -> 750)")
     if a.audio:
         source = audio_profile.PRIMARY_POLICY
         cid = subprocess.run(["docker", "create", a.base], check=True,

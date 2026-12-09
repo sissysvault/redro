@@ -260,9 +260,12 @@ same x86 container and avoiding special hardware:
 - [x] **Profile RAM in Android apps** — the override assembled against the
   Android 13 framework class. The legacy and modern memory layouts passed
   Android Runtime fixture checks.
-- [ ] **Root binary** — every stock Redroid base (Android 11 to 15) ships
-  `/system/xbin/su`, which root checks detect. Hide it from app processes
-  while keeping it available to the host's own shell.
+- [x] **Root binary** — every stock Redroid base ships a setuid
+  `/system/xbin/su`. Android 13 to 15 bases keep `/system/xbin` at
+  `750 root:shell`, so app UIDs cannot see it. Builds on bases that leave the
+  directory traversable, such as Android 11 (`751`), close it to `750` during
+  boot. On the Android 11 guest, an app UID received `Permission denied` for
+  both `stat` and `exec` of `su`, while the shell UID still obtained root.
 - [ ] **Native bridge visibility** — apps can read
   `ro.dalvik.vm.native.bridge=libnb.so` and `ro.enable.native.bridge.exec=1`,
   and ARM apps map `libndk_translation.so` and `libnb.so`. The bridge must

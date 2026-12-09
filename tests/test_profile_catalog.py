@@ -31,6 +31,9 @@ class ProfileCatalogTest(unittest.TestCase):
                               side_effect=lambda output: Path(output).write_bytes(b"helper"))
         helper.start()
         self.addCleanup(helper.stop)
+        xbin = patch.object(redro, "dir_mode", return_value=0o750)
+        self.xbin_mode = xbin.start()
+        self.addCleanup(xbin.stop)
 
     def test_android_11_framework_methods_retain_the_test_api_flag(self):
         methods = (
@@ -500,6 +503,34 @@ class ProfileCatalogTest(unittest.TestCase):
                 redro.main()
                 line = f"dalvik.vm.boot-image={redro.ANDROID_11_BOOT_IMAGE}"
                 self.assertEqual(line in staged["prop"].splitlines(), expected)
+
+    def test_su_directory_is_closed_to_apps_only_when_the_base_leaves_it_open(self):
+        # Root checks stat /system/xbin/su. Android 11 Redroid leaves the directory
+        # traversable (751), Android 13+ ships it as 750 root:shell.
+        for mode, expected in ((0o751, True), (0o750, False)):
+            self.xbin_mode.return_value = mode
+            staged = {}
+
+            def run_docker(command, **_kwargs):
+                if command[1] == "build":
+                    rc = Path(command[-1], redro.HIDE_ROOT_RC)
+                    staged["rc"] = rc.read_text() if rc.exists() else None
+                return subprocess.CompletedProcess(command, 0, "test-id", "")
+
+            with (
+                self.subTest(mode=oct(mode)),
+                patch("sys.argv", ["redroid_identity.py", "build", "pixel7_a13", "--no-arch-spoof"]),
+                patch.object(redro, "extract", return_value={"system/build.prop": "ro.build.version.sdk=33\n"}),
+                patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+                patch.object(redro.abi_framework, "patch_framework_jar"),
+                patch.object(redro.subprocess, "run", side_effect=run_docker),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                redro.main()
+                if expected:
+                    self.assertIn("chmod 0750 /system/xbin", staged["rc"])
+                else:
+                    self.assertIsNone(staged["rc"])
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
