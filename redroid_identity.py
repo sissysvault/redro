@@ -45,6 +45,14 @@ SOCS = os.path.join(HERE, "socs.json")
 DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
 ANDROID_11_BOOT_IMAGE = "/apex/com.android.art/javalib/boot.art"
 HIDE_ROOT_RC = "system/etc/init/zz_redro_hide_root.rc"
+NATIVE_BRIDGE_PROP = "ro.dalvik.vm.native.bridge"
+ZYGOTE_RCS = [f"system/etc/init/hw/init.zygote{v}.rc" for v in ("32", "64", "64_32", "32_64")]
+PROPERTY_CONTEXTS = "system/etc/selinux/plat_property_contexts"
+# Properties only system services need. They move to a property area that app
+# UIDs cannot open, so apps see them as unset.
+SYSTEM_ONLY_CONTEXT = "u:object_r:dalvik_isa_prop:s0"
+SYSTEM_ONLY_PROPS = ("ro.dalvik.vm.isa.arm", "ro.enable.native.bridge.exec")
+SYSTEM_ONLY_RC = "system/etc/init/zz_redro_system_props.rc"
 
 # Published redroid releases by Android SDK. Android 12L (32) needs a custom base.
 REDROID_RELEASES = {
@@ -507,6 +515,13 @@ def cp_bytes(cid, path):
     m = tf.getmembers()[0]
     return tf.extractfile(m).read(), (m.mode & 0o777)
 
+def write_ctx_file(ctx, path, text, mode):
+    dst = os.path.join(ctx, path)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, "w") as target:
+        target.write(text)
+    os.chmod(dst, mode)
+
 def dir_mode(cid, path):
     """Permission bits of a directory in a stopped container, or None if absent."""
     r = subprocess.run(["docker","cp",f"{cid}:/{path}","-"], capture_output=True)
@@ -665,6 +680,7 @@ def cmd_build(a):
 
 def _build_image(a, p, propmap, base, ctx):
     copied = []
+    native_bridge = None
     hw = p.get("board") or p["device"]            # real ro.hardware for this device
     extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
     for path, part in PROP_FILES.items():
@@ -684,6 +700,11 @@ def _build_image(a, p, propmap, base, ctx):
             txt = apply_keys(txt, abi_app_keys(p))
         if a.uname_spoof and path == "system/build.prop":
             txt = apply_keys(txt, {"ro.unamespoof.enabled": "1"})
+        bridge = re.search(rf"(?m)^{re.escape(NATIVE_BRIDGE_PROP)}=(.+)$", txt)
+        if bridge and bridge[1].strip() != "0":
+            # Zygote receives the library as a runtime option instead (see below).
+            native_bridge = bridge[1].strip()
+            txt = apply_keys(txt, {NATIVE_BRIDGE_PROP: "0"})
         dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w") as target:
             target.write(txt)
@@ -708,7 +729,7 @@ def _build_image(a, p, propmap, base, ctx):
     refresh_hz = p.get("refresh_hz")
     camera_ids = camera_ids_for_profile(p) if a.camera_spoof else None
     profile_ram = ram_mib(p)
-    if architecture or refresh_hz is not None or camera_ids or profile_ram is not None:
+    if architecture or refresh_hz is not None or camera_ids or profile_ram is not None or native_bridge:
         cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
         try:
             framework, mode = cp_bytes(cid, "system/framework/framework.jar")
@@ -725,6 +746,7 @@ def _build_image(a, p, propmap, base, ctx):
                     architecture=architecture, refresh_hz=refresh_hz,
                     supported_refresh_hz=p.get("supported_refresh_hz"),
                     camera_ids=camera_ids, ram_mib=profile_ram,
+                    system_server_root_group=bool(native_bridge),
                 )
             except Exception as e:
                 sys.exit(f"App profile framework patch failed: {e}")
@@ -791,6 +813,45 @@ def _build_image(a, p, propmap, base, ctx):
         os.chmod(rc, 0o644)
         copied.append(HIDE_ROOT_RC)
         print(f"    + /{HIDE_ROOT_RC} (/system/xbin {xbin:o} -> 750)")
+    if native_bridge:
+        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+        try:
+            # Stock Redroid 15 names libnb.so but ships no translator; load nothing there.
+            bridge_present = any(cp_bytes(cid, f"system/{lib}/{native_bridge}")[0] is not None
+                                 for lib in ("lib64", "lib"))
+            zygotes = 0
+            for rc in ZYGOTE_RCS if bridge_present else ():
+                data, mode = cp_bytes(cid, rc)
+                if data is None:
+                    continue
+                text = data.decode()
+                patched = text.replace(" -Xzygote ", f" -Xzygote -XX:NativeBridge={native_bridge} ")
+                if patched == text:
+                    sys.exit(f"Native bridge hiding: /{rc} has no -Xzygote option")
+                write_ctx_file(ctx, rc, patched, mode)
+                copied.append(rc)
+                zygotes += 1
+            if bridge_present and not zygotes:
+                sys.exit("Native bridge hiding: the base has no init.zygote*.rc")
+            contexts, mode = cp_bytes(cid, PROPERTY_CONTEXTS)
+            if contexts is None:
+                sys.exit(f"Native bridge hiding: the base has no /{PROPERTY_CONTEXTS}")
+        finally:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+        lines = "".join(f"{name} {SYSTEM_ONLY_CONTEXT}\n" for name in SYSTEM_ONLY_PROPS)
+        write_ctx_file(ctx, PROPERTY_CONTEXTS,
+                       contexts.decode().rstrip("\n") + "\n# Redro: system-only properties\n" + lines, mode)
+        copied.append(PROPERTY_CONTEXTS)
+        # Android 14 and later also keep an appcompat copy of every property area.
+        areas = [f"/dev/__properties__/{SYSTEM_ONLY_CONTEXT}",
+                 f"/dev/__properties__/appcompat_override/{SYSTEM_ONLY_CONTEXT}"]
+        write_ctx_file(ctx, SYSTEM_ONLY_RC,
+                       "# Keep native bridge configuration readable by root only (bionic requires a root group).\non early-init\n"
+                       + "".join(f"    chown root root {area}\n    chmod 0440 {area}\n" for area in areas), 0o644)
+        copied.append(SYSTEM_ONLY_RC)
+        loading = "via zygote option" if bridge_present else "absent from base, not loaded"
+        print(f"    + native bridge {native_bridge} {loading}; {NATIVE_BRIDGE_PROP}=0; "
+              f"{', '.join(SYSTEM_ONLY_PROPS)} system-only")
     if a.audio:
         source = audio_profile.PRIMARY_POLICY
         cid = subprocess.run(["docker", "create", a.base], check=True,

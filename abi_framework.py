@@ -175,8 +175,22 @@ def _run(args):
         raise RuntimeError(f"{message}:\n{detail[-2000:]}" if detail else message) from error
 
 
+ZYGOTE_INIT = "Lcom/android/internal/os/ZygoteInit;"
+_SYSTEM_SERVER_GROUPS = re.compile(r'(const-string(?:/jumbo)? [vp]\d+, "--setgroups=)(1001,[\d,]+")')
+
+
+def patch_zygote_init_smali(path):
+    """Add the root group to system_server so it can read root-only property areas."""
+    text = path.read_text()
+    text, count = _SYSTEM_SERVER_GROUPS.subn(r"\g<1>0,\g<2>", text)
+    if count != 1:
+        raise RuntimeError("Expected one system_server --setgroups list in ZygoteInit")
+    path.write_text(text)
+
+
 def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
-                        supported_refresh_hz=None, camera_ids=None, ram_mib=None):
+                        supported_refresh_hz=None, camera_ids=None, ram_mib=None,
+                        system_server_root_group=False):
     """Apply the requested app-facing profile changes in one framework rebuild."""
     jar_path = os.path.abspath(jar_path)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
@@ -198,6 +212,8 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
         if camera_ids:
             pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
                                        partial(patch_camera_manager_smali, camera_ids=camera_ids))
+        if system_server_root_group:
+            pending[ZYGOTE_INIT] = ("com/android/internal/os/ZygoteInit.smali", patch_zygote_init_smali)
         if ram_mib is not None:
             pending[ACTIVITY_MANAGER] = ("android/app/ActivityManager.smali",
                                          partial(patch_memory_smali, capacity_mib=ram_mib, api=api))

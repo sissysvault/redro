@@ -266,13 +266,28 @@ same x86 container and avoiding special hardware:
   directory traversable, such as Android 11 (`751`), close it to `750` during
   boot. On the Android 11 guest, an app UID received `Permission denied` for
   both `stat` and `exec` of `su`, while the shell UID still obtained root.
-- [ ] **Native bridge visibility** — apps can read
-  `ro.dalvik.vm.native.bridge=libnb.so` and `ro.enable.native.bridge.exec=1`,
-  and ARM apps map `libndk_translation.so` and `libnb.so`. The bridge must
-  stay functional for ARM apps.
-- [ ] **Brand build properties** — `ro.build.user` is `android-build` and
-  `ro.build.display.id` is the build ID for every brand, which matches
-  Pixels only. Samsung profiles also lack `ro.chipname`.
+- [x] **Native bridge properties** — apps read `ro.dalvik.vm.native.bridge=0`,
+  as on an ARM phone, and no `ro.dalvik.vm.isa.arm*` or
+  `ro.enable.native.bridge.exec`. Zygote loads the bridge through its own
+  `-XX:NativeBridge` option. The ISA properties move to a property area
+  readable only by the root group, and `system_server` joins that group so it
+  can still install ARM apps. On the Android 14 Galaxy S24 Ultra guest, an
+  ARM64-only app installed as `arm64-v8a`, ran its ARM code, and saw none of
+  these properties; the Android 11 Redmi 9A guest gave the same result. The
+  stock Redroid 15 image names `libnb.so` but ships no ARM translator, so
+  Android 15 builds keep the hidden properties and load no bridge; ARM-only
+  apps need a base that includes one.
+- [ ] **Native bridge mappings** — an ARM app's `/proc/self/maps` still lists
+  `libndk_translation.so` and the ARM libraries under `/system/lib64/arm64`
+  and `/system/bin/arm64`. Hiding them requires filtering map reads in app
+  processes.
+- [ ] **Brand build properties** — `ro.build.user`, `ro.build.host` and
+  `ro.build.display.id` use Pixel-style values for every brand; stock dumps
+  show brand-specific formats such as Samsung's `dpi` user and
+  `<build id>.<incremental>` display ID. Redroid also leaves
+  `ro.soc.manufacturer` and `ro.soc.model` unset and `ro.board.platform`
+  empty, so `Build.SOC_MODEL` reads `unknown`. Current Samsung and other
+  Android 12+ devices leave `ro.chipname` unset, as Redroid does.
 - [x] **Kernel memory view** — `/proc/meminfo` reports the profile's RAM to
   app and shell UIDs through a FUSE file bound over it. Other fields keep
   their real proportions, ARM profiles drop the x86 `DirectMap` lines and

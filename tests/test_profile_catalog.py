@@ -130,6 +130,7 @@ class ProfileCatalogTest(unittest.TestCase):
                     "supported_refresh_hz": profile.get("supported_refresh_hz"),
                     "camera_ids": tuple(profile.get("camera_ids") or ["0", "1"]),
                     "ram_mib": ram_mib(profile),
+                    "system_server_root_group": False,
                 })
 
                 launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG)]
@@ -531,6 +532,71 @@ class ProfileCatalogTest(unittest.TestCase):
                     self.assertIn("chmod 0750 /system/xbin", staged["rc"])
                 else:
                     self.assertIsNone(staged["rc"])
+
+    def test_native_bridge_stays_enabled_while_its_properties_leave_the_app_view(self):
+        # A real ARM phone reports ro.dalvik.vm.native.bridge=0 and has no ISA
+        # translation properties. Zygote still needs the bridge library, and
+        # system_server still needs the ISA map to install ARM apps.
+        props = {
+            "system/build.prop": "ro.build.version.sdk=34\nro.dalvik.vm.native.bridge=0\n",
+            "vendor/build.prop": "ro.dalvik.vm.native.bridge=libnb.so\nro.dalvik.vm.isa.arm64=x86_64\n",
+        }
+        zygote = "service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote\n"
+        files = {redro.ZYGOTE_RCS[2]: zygote, redro.PROPERTY_CONTEXTS: "ro.dalvik. u:object_r:dalvik_prop:s0\n"}
+        for translator in (True, False):
+            with self.subTest(translator=translator):
+                self._check_native_bridge_build(props, files, translator)
+
+    def _check_native_bridge_build(self, props, files, translator):
+        staged = {}
+
+        def cp_bytes(_cid, path):
+            if path in files:
+                return files[path].encode(), 0o644
+            if path == "system/lib64/libnb.so" and translator:
+                return b"bridge", 0o644
+            return (b"framework", 0o644) if path.endswith(".jar") else (None, None)
+
+        def run_docker(command, **_kwargs):
+            if command[1] == "build":
+                for path in ("system/build.prop", "vendor/build.prop", redro.ZYGOTE_RCS[2],
+                             redro.PROPERTY_CONTEXTS, redro.SYSTEM_ONLY_RC):
+                    staged_path = Path(command[-1], path)
+                    staged[path] = staged_path.read_text() if staged_path.exists() else None
+            return subprocess.CompletedProcess(command, 0, "test-id", "")
+
+        with (
+            patch("sys.argv", ["redroid_identity.py", "build", "pixel7_a13", "--no-arch-spoof", "--force"]),
+            patch.object(redro, "extract", return_value=props),
+            patch.object(redro, "cp_bytes", side_effect=cp_bytes),
+            patch.object(redro.abi_framework, "patch_framework_jar") as framework,
+            patch.object(redro.subprocess, "run", side_effect=run_docker),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            redro.main()
+        for path in ("system/build.prop", "vendor/build.prop"):
+            self.assertIn("ro.dalvik.vm.native.bridge=0", staged[path].splitlines())
+        if translator:
+            self.assertIn(" -Xzygote -XX:NativeBridge=libnb.so ", staged[redro.ZYGOTE_RCS[2]])
+        else:
+            # Stock Redroid 15 names libnb.so without shipping it: zygote loads nothing.
+            self.assertIsNone(staged[redro.ZYGOTE_RCS[2]])
+        for name in redro.SYSTEM_ONLY_PROPS:
+            self.assertIn(f"{name} {redro.SYSTEM_ONLY_CONTEXT}", staged[redro.PROPERTY_CONTEXTS].splitlines())
+        # Bionic maps a property area only when its owner and group are root.
+        self.assertIn(f"chown root root /dev/__properties__/{redro.SYSTEM_ONLY_CONTEXT}", staged[redro.SYSTEM_ONLY_RC])
+        self.assertIn(f"chmod 0440 /dev/__properties__/{redro.SYSTEM_ONLY_CONTEXT}", staged[redro.SYSTEM_ONLY_RC])
+        self.assertTrue(framework.call_args.kwargs["system_server_root_group"])
+
+    def test_system_server_joins_the_root_group_once(self):
+        # system_server reads the root-only ISA properties while installing ARM apps.
+        with tempfile.TemporaryDirectory() as directory:
+            smali = Path(directory, "ZygoteInit.smali")
+            smali.write_text('    const-string v9, "--setgroups=1001,1002,3003"\n')
+            redro.abi_framework.patch_zygote_init_smali(smali)
+            self.assertIn('"--setgroups=0,1001,1002,3003"', smali.read_text())
+            with self.assertRaisesRegex(RuntimeError, "Expected one"):
+                redro.abi_framework.patch_zygote_init_smali(smali)
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
