@@ -6,9 +6,11 @@ Build's arrays cannot change PackageManager's install ABI.
 """
 import os
 import re
+import struct
 import subprocess
 import tempfile
 import zipfile
+from copy import copy
 from functools import partial
 from pathlib import Path
 
@@ -24,6 +26,9 @@ BUILD_FIELDS = (
     "SUPPORTED_32_BIT_ABIS",
     "SUPPORTED_64_BIT_ABIS",
 )
+
+# The highest smali assembly API that preserves each standalone DEX format.
+_DEX_ASSEMBLY_API = {b"035": 23, b"037": 25, b"038": 27, b"039": 29, b"040": 34}
 
 BUILD_HELPER = r'''
 .method public static applyArchitectureProfileOverride()V
@@ -226,27 +231,42 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
                 if not class_path.is_file():
                     raise RuntimeError(f"{class_name} was not found in {dex_name}")
                 patcher(class_path)
-            # Smali 3.0.9 emits a version-041 magic with a standalone header
-            # at API 35. Assemble standalone framework DEX with the API 34 writer.
-            result = _run(["smali", "assemble", "-a", str(min(api, 34)),
+            original_magic = entries[dex_name][:8]
+            assembly_api = _DEX_ASSEMBLY_API.get(original_magic[4:7])
+            if assembly_api is None or not original_magic.startswith(b"dex\n"):
+                raise RuntimeError(f"Unsupported DEX header in {dex_name}: {original_magic!r}")
+            result = _run(["smali", "assemble", "-a", str(min(api, assembly_api)),
                            "-o", output_dex, smali_dir])
             if not os.path.isfile(output_dex):
                 detail = result.stderr[-1500:].strip()
                 raise RuntimeError("smali did not create the assembled DEX" + (f":\n{detail}" if detail else ""))
+            rebuilt_dex = Path(output_dex).read_bytes()
+            if rebuilt_dex[:8] != original_magic:
+                raise RuntimeError(
+                    f"Rebuilt {dex_name} changed its DEX header from {original_magic!r} "
+                    f"to {rebuilt_dex[:8]!r}. Use a compatible smali release."
+                )
             rebuilt_classes = set(_run(["baksmali", "list", "classes", output_dex]).stdout.splitlines())
             if rebuilt_classes != original_classes[dex_name]:
                 missing = len(original_classes[dex_name] - rebuilt_classes)
                 added = len(rebuilt_classes - original_classes[dex_name])
                 raise RuntimeError(f"Rebuilt {dex_name} changed its classes ({missing} missing, {added} added)")
-            with open(output_dex, "rb") as out:
-                patched[dex_name] = out.read()
+            patched[dex_name] = rebuilt_dex
 
         replacement = jar_path + ".patched"
-        with zipfile.ZipFile(replacement, "w") as target:
+        with open(replacement, "wb") as output, zipfile.ZipFile(output, "w") as target:
             for info in infos:
                 upper = info.filename.upper()
                 if upper.startswith("META-INF/") and upper.endswith((".SF", ".RSA", ".DSA", ".EC")):
                     continue
+                if info.compress_type == zipfile.ZIP_STORED and re.fullmatch(r"classes\d*\.dex", info.filename):
+                    # ART can map stored DEX files directly when their local ZIP
+                    # payload offsets retain the four-byte alignment of the base.
+                    offset = output.tell() + 30 + len(info.filename) + len(info.extra)
+                    if offset % 4:
+                        info = copy(info)
+                        padding = -(offset + 6) % 4
+                        info.extra += struct.pack("<HHH", 0xD935, 2 + padding, 4) + bytes(padding)
                 target.writestr(info, patched.get(info.filename, entries[info.filename]))
         os.replace(replacement, jar_path)
     return jar_path

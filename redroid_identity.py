@@ -42,6 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(HERE, "profiles")
 SOCS = os.path.join(HERE, "socs.json")
 DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
+ANDROID_11_BOOT_IMAGE = "/apex/com.android.art/javalib/boot.art"
 
 # Published redroid releases by Android SDK. Android 12L (32) needs a custom base.
 REDROID_RELEASES = {
@@ -720,6 +721,16 @@ def _build_image(a, p, propmap, base, ctx):
                 sys.exit(f"App profile framework patch failed: {e}")
             framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
             print("    + /system/framework/framework.jar (app profile overrides)")
+            if int(base["sdk"] or p["sdk"]) == 30 and "system/build.prop" in copied:
+                # Android 11 zygote aborts when the system boot image extension
+                # no longer matches framework.jar. Start from the ART APEX image
+                # so the remaining boot jars load from their DEX files.
+                prop = os.path.join(ctx, "system/build.prop")
+                with open(prop) as source:
+                    txt = apply_keys(source.read(), {"dalvik.vm.boot-image": ANDROID_11_BOOT_IMAGE})
+                with open(prop, "w") as target:
+                    target.write(txt)
+                print(f"    + dalvik.vm.boot-image={ANDROID_11_BOOT_IMAGE} (patched framework)")
 
             if a.uname_spoof:
                 for arch, source in (

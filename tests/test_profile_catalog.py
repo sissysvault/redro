@@ -235,26 +235,34 @@ class ProfileCatalogTest(unittest.TestCase):
             check=True, capture_output=True, text=True,
         )
 
-    def test_android_15_rebuild_uses_standalone_dex_and_checks_classes(self):
+    def test_framework_rebuild_preserves_dex_header_and_class_inventory(self):
         descriptor = "Landroid/hardware/camera2/CameraManager;"
-        original = "dex\n039\0fixture".encode()
-        for rebuilt in (descriptor, "Lexample/MissingCameraManager;"):
+        cases = (
+            (30, b"039", 29, b"039", descriptor, None),
+            (35, b"040", 34, b"040", descriptor, None),
+            (30, b"039", 29, b"040", descriptor, "changed its DEX header"),
+            (35, b"040", 34, b"040", "Lexample/MissingCameraManager;", "changed its classes"),
+        )
+        for sdk, version, writer, output_version, rebuilt, error in cases:
+            original = b"dex\n" + version + b"\0fixture"
+            output_dex = b"dex\n" + output_version + b"\0fixturepatched"
+
             def run(args):
                 output = ""
                 if args[:3] == ["baksmali", "list", "classes"]:
                     output = rebuilt if args[-1].endswith(".patched.dex") else descriptor
                 elif args[:2] == ["baksmali", "disassemble"]:
-                    self.assertEqual(args[2:4], ["-a", "35"])
+                    self.assertEqual(args[2:4], ["-a", str(sdk)])
                     target = Path(args[-1], "android/hardware/camera2/CameraManager.smali")
                     target.parent.mkdir(parents=True)
                     target.touch()
                 else:
-                    self.assertEqual(args[:5], ["smali", "assemble", "-a", "34", "-o"])
-                    Path(args[5]).write_bytes(original + b"patched")
+                    self.assertEqual(args[:5], ["smali", "assemble", "-a", str(writer), "-o"])
+                    Path(args[5]).write_bytes(output_dex)
                 return subprocess.CompletedProcess(args, 0, output, "")
 
             with (
-                self.subTest(rebuilt=rebuilt),
+                self.subTest(sdk=sdk, output_version=output_version, rebuilt=rebuilt),
                 tempfile.TemporaryDirectory() as directory,
                 patch.object(redro.abi_framework, "_run", side_effect=run),
                 patch.object(redro.abi_framework, "patch_camera_manager_smali"),
@@ -262,17 +270,21 @@ class ProfileCatalogTest(unittest.TestCase):
                 jar = Path(directory, "framework.jar")
                 with zipfile.ZipFile(jar, "w") as archive:
                     archive.writestr("classes.dex", original)
-                if rebuilt == descriptor:
-                    redro.abi_framework.patch_framework_jar(jar, api=35, architecture=False,
+                if error is None:
+                    redro.abi_framework.patch_framework_jar(jar, api=sdk, architecture=False,
                                                             camera_ids=("0", "1"))
-                    expected = original + b"patched"
+                    expected = output_dex
                 else:
-                    with self.assertRaisesRegex(RuntimeError, "changed its classes"):
-                        redro.abi_framework.patch_framework_jar(jar, api=35, architecture=False,
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        redro.abi_framework.patch_framework_jar(jar, api=sdk, architecture=False,
                                                                 camera_ids=("0", "1"))
                     expected = original
                 with zipfile.ZipFile(jar) as archive:
                     self.assertEqual(archive.read("classes.dex"), expected)
+                    if error is None:
+                        local_header = archive.getinfo("classes.dex").header_offset
+                        name_size, extra_size = struct.unpack_from("<HH", jar.read_bytes(), local_header + 26)
+                        self.assertEqual((local_header + 30 + name_size + extra_size) % 4, 0)
 
     def test_battery_profile_values_reach_health_hal_and_power_supply(self):
         profile = redro.load_pool(CATALOG)[0]
@@ -454,6 +466,33 @@ class ProfileCatalogTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             redro.main()
+
+    def test_android_11_patched_framework_skips_stale_boot_image_extension(self):
+        # Android 11 zygote cannot find RuntimeInit when the system boot image
+        # extension was compiled from the unpatched framework.jar. Later SDKs
+        # validate the extension themselves and keep their precompiled image.
+        for sdk, expected in (("30", True), ("33", False)):
+            props = {"system/build.prop": f"ro.build.version.sdk={sdk}\n"}
+            staged = {}
+
+            def run_docker(command, **_kwargs):
+                if command[1] == "build":
+                    staged["prop"] = Path(command[-1], "system/build.prop").read_text()
+                return subprocess.CompletedProcess(command, 0, "test-id", "")
+
+            with (
+                self.subTest(sdk=sdk),
+                patch("sys.argv", ["redroid_identity.py", "build", "pixel7_a13",
+                                   "--no-arch-spoof", "--camera-spoof", "--force"]),
+                patch.object(redro, "extract", return_value=props),
+                patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
+                patch.object(redro.abi_framework, "patch_framework_jar"),
+                patch.object(redro.subprocess, "run", side_effect=run_docker),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                redro.main()
+                line = f"dalvik.vm.boot-image={redro.ANDROID_11_BOOT_IMAGE}"
+                self.assertEqual(line in staged["prop"].splitlines(), expected)
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
