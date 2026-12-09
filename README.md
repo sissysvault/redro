@@ -281,13 +281,20 @@ same x86 container and avoiding special hardware:
   `libndk_translation.so` and the ARM libraries under `/system/lib64/arm64`
   and `/system/bin/arm64`. Hiding them requires filtering map reads in app
   processes.
-- [ ] **Brand build properties** — `ro.build.user`, `ro.build.host` and
-  `ro.build.display.id` use Pixel-style values for every brand; stock dumps
-  show brand-specific formats such as Samsung's `dpi` user and
-  `<build id>.<incremental>` display ID. Redroid also leaves
-  `ro.soc.manufacturer` and `ro.soc.model` unset and `ro.board.platform`
-  empty, so `Build.SOC_MODEL` reads `unknown`. Current Samsung and other
-  Android 12+ devices leave `ro.chipname` unset, as Redroid does.
+- [x] **Brand build users and hosts** — `ro.build.user` and `ro.build.host`
+  follow stock firmware formats for Samsung, Google, Xiaomi, Redmi, POCO,
+  vivo, iQOO, Motorola, Sony, Infinix, Tecno, Nokia, Nothing and ASUS, and
+  Samsung's `ro.build.display.id` is `<build id>.<incremental>`. Hosts are
+  derived from the profile so each device keeps a stable value. Current
+  Samsung and other Android 12+ devices leave `ro.chipname` unset, as
+  Redroid does.
+- [ ] **Remaining brand build properties** — OnePlus, OPPO, realme, Honor,
+  nubia and ZTE keep the AOSP `android-build` user until recent stock
+  samples are available. Display IDs for Nothing, Infinix and Tecno use
+  firmware version strings that the catalog does not record.
+- [ ] **SoC identity** — Redroid leaves `ro.soc.manufacturer` and
+  `ro.soc.model` unset and `ro.board.platform` empty, so `Build.SOC_MODEL`
+  reads `unknown` instead of values such as `QTI` and `SM8650`.
 - [x] **Kernel memory view** — `/proc/meminfo` reports the profile's RAM to
   app and shell UIDs through a FUSE file bound over it. Other fields keep
   their real proportions, ARM profiles drop the x86 `DirectMap` lines and

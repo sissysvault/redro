@@ -256,6 +256,7 @@ def identity_keys(path, part, p):
             "ro.product.board": p.get("board", p["device"]),
             "ro.bootimage.build.fingerprint": fp,
         })
+        d.update(brand_build_keys(p))
         # NOTE: do NOT bake ro.sf.lcd_density here. Setting it first-stage (build.prop,
         # before surfaceflinger) makes SurfaceFlinger SIGABRT in chooseEglConfig under
         # guest/angle EGL (bisected). The vendor rc maps ro.boot.display_dpi ->
@@ -277,6 +278,42 @@ def identity_keys(path, part, p):
     return d
 
 import hashlib
+
+def brand_build_keys(p):
+    """ro.build.user/host/display.id in the format each brand's stock firmware uses.
+
+    Formats follow stock build.prop dumps. Brands without a recent stock sample keep
+    the AOSP defaults set in identity_keys."""
+    brand = p["brand"].lower()
+    h = int(_h(p, "build-host"), 16)
+    if brand == "samsung":
+        return {"ro.build.user": "dpi", "ro.build.host": f"21DK{h % 0x10000:04X}",
+                "ro.build.display.id": f"{p['build_id']}.{p['incremental']}"}
+    if brand == "google":
+        return {"ro.build.user": "android-build",
+                "ro.build.host": f"abfarm-release-rbe-64-2004-{h % 10000:04d}"}
+    if brand in ("xiaomi", "redmi", "poco"):
+        return {"ro.build.user": "builder",
+                "ro.build.host": f"m1-xm-ota-bd{h % 400 + 1:03d}.bj.idc.xiaomi.com"}
+    if brand in ("vivo", "iqoo"):
+        return {"ro.build.user": "compiler", "ro.build.host": f"compiler{h % 10000:04d}"}
+    if brand == "motorola":
+        suffix = "".join("abcdefghijklmnopqrstuvwxyz0123456789"[(h >> (5 * i)) % 36] for i in range(6))
+        return {"ro.build.user": "hudsongc",
+                "ro.build.host": f"gcbuilds-e2-32-128-def-{h % 900 + 100}-{suffix}"}
+    if brand == "sony":
+        return {"ro.build.user": "hudsonslave",
+                "ro.build.host": f"ip-10-{h % 256}-{(h >> 8) % 256}-{(h >> 16) % 256}"}
+    if brand in ("infinix", "tecno"):
+        return {"ro.build.user": "buildsrv-ci", "ro.build.host": f"buildsrv-{h % 900 + 10}"}
+    if brand == "nokia":
+        return {"ro.build.user": "jenkins", "ro.build.host": f"{h % (1 << 48):012x}"}
+    if brand == "nothing":
+        return {"ro.build.user": "nothing", "ro.build.host": f"NTSV-J8{h % 10000:04d}MR"}
+    if brand == "asus":
+        return {"ro.build.user": "builder2021", "ro.build.host": "builder2021-RS720-E9-RS8-G"}
+    return {}
+
 def _h(p, salt):
     # Keep generated identifiers stable when a catalog fingerprint differs from its fields.
     return hashlib.sha1((salt + fingerprint_from_fields(p)).encode()).hexdigest()

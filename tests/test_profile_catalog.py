@@ -598,6 +598,24 @@ class ProfileCatalogTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Expected one"):
                 redro.abi_framework.patch_zygote_init_smali(smali)
 
+    def test_build_user_host_and_display_follow_the_brands_stock_format(self):
+        # Build.USER, Build.HOST and Build.DISPLAY are app-visible; Pixel-style values
+        # on a Galaxy are an inconsistency. Hosts stay stable for one fingerprint.
+        pool = redro.load_pool(CATALOG)
+        samsung = next(p for p in pool if p["brand"].lower() == "samsung")
+        keys = redro.identity_keys("system/build.prop", "system", samsung)
+        self.assertEqual(keys["ro.build.user"], "dpi")
+        self.assertEqual(keys["ro.build.display.id"], f"{samsung['build_id']}.{samsung['incremental']}")
+        self.assertRegex(keys["ro.build.host"], r"^21DK[0-9A-F]{4}$")
+        self.assertEqual(keys, redro.identity_keys("system/build.prop", "system", samsung))
+        nothing = next(p for p in pool if p["brand"].lower() == "nothing")
+        self.assertRegex(redro.brand_build_keys(nothing)["ro.build.host"], r"^NTSV-J8\d{4}MR$")
+        # Brands without a recent stock sample keep the AOSP defaults.
+        oneplus = next(p for p in pool if p["brand"].lower() == "oneplus")
+        keys = redro.identity_keys("system/build.prop", "system", oneplus)
+        self.assertEqual((keys["ro.build.user"], keys["ro.build.display.id"]),
+                         ("android-build", oneplus["build_id"]))
+
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)
         args = ["redroid_identity.py", "run", profile["id"], "--name", "storage-test"]
