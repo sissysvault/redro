@@ -474,6 +474,18 @@ same x86 container and avoiding special hardware:
   `Imagination Technologies` / `PowerVR Rogue GE8320` / `OpenGL ES 3.0` on the
   Android 11 Redmi 9A guest and `Qualcomm` / `Adreno (TM) 750` on the Android 14
   Galaxy S24 Ultra guest.
+- [x] **UI rendering under a spoofed ARM GL vendor** — Skia (in `libhwui` and
+  SurfaceFlinger's RenderEngine) treats `GL_VENDOR == "ARM"` as a Mali driver and,
+  unable to recognise Vulkan-backed ANGLE, switches to client-side dynamic
+  buffers and primitive restart, which ANGLE-on-SwiftShader mishandles: every
+  HWUI frame showed diagonal streaks, black wedges and missing toolbars in system
+  UI and apps alike. The base now makes Skia's own `"ARM"` literal unmatchable
+  (`"ARm"`) in `libhwui.so` and `surfaceflinger`, so apps still read `ARM` /
+  `Mali-G715` / `OpenGL ES 3.1 v1.r46p0…` while Skia keeps its generic path.
+  Bisected on the VPS (stock redroid, each layer and each GL string in turn) and
+  verified with Settings and the real Reddit app from a fresh launch. Apps that
+  bundle their own Skia/Impeller (Flutter) or Chromium (WebView GPU process)
+  still see `ARM`; those engines have their own driver tables and were not tested.
 - [x] **GL version string** — GL_VERSION follows the GPU family's driver
   format (Adreno `V@…`, Mali `v1.r…`, PowerVR `build …`), generated per
   profile, while its ES number stays what the renderer implements so engines
