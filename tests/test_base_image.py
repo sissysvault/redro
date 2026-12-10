@@ -219,5 +219,39 @@ class BaseImageTest(unittest.TestCase):
         self.assertNotIn(["docker", "cp"], [args[:2] for args, _ in calls])
 
 
+class SystemPropertiesAbiPatchTest(unittest.TestCase):
+    SMALI = (".class public Landroid/os/SystemProperties;\n"
+             ".method public static whitelist get(Ljava/lang/String;)Ljava/lang/String;\n"
+             "    .registers 2\n    .param p0, \"key\"    # Ljava/lang/String;\n"
+             "    .annotation runtime Landroid/annotation/SystemApi;\n    .end annotation\n"
+             "    invoke-static {p0}, Landroid/os/SystemProperties;->native_get(Ljava/lang/String;)Ljava/lang/String;\n"
+             "    move-result-object v0\n    return-object v0\n.end method\n\n"
+             ".method public static whitelist get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;\n"
+             "    .registers 3\n    .param p0, \"key\"    # Ljava/lang/String;\n    .param p1, \"def\"    # Ljava/lang/String;\n"
+             "    .annotation runtime Landroid/annotation/SystemApi;\n    .end annotation\n"
+             "    invoke-static {p0, p1}, Landroid/os/SystemProperties;->native_get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;\n"
+             "    move-result-object v0\n    return-object v0\n.end method\n")
+
+    def test_abi_keys_are_answered_from_abispoof_for_app_uids(self):
+        # The raw CPU props an anti-fraud SDK reads must tell the same arm64 story as
+        # Build, routed through ro.abispoof.*; the plain reader stays as a fall-through.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "SystemProperties.smali")
+            path.write_text(self.SMALI)
+            redro.abi_framework.patch_system_properties_smali(path)
+            out = path.read_text()
+        # app-UID gate, and each raw key mapped to its ro.abispoof.* source
+        self.assertIn("Landroid/os/Process;->myUid()I", out)
+        for key, spoof in redro.abi_framework._ABI_PROP_SPOOF:
+            self.assertIn(f'const-string v1, "{key}"', out)
+            self.assertIn(f'const-string v1, "{spoof}"', out)
+        # both overloads keep their real native_get fall-through
+        self.assertIn(":redro_g1_orig", out)
+        self.assertIn(":redro_g2_orig", out)
+        self.assertEqual(out.count(".method public static whitelist get("), 2)
+        # ro.product.cpu.abi resolves to the 64-bit abi, not an x86 literal
+        self.assertNotIn("x86", out)
+
+
 if __name__ == "__main__":
     unittest.main()

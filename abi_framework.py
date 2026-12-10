@@ -191,6 +191,74 @@ def patch_zygote_init_smali(path):
     path.write_text(text)
 
 
+SYSTEM_PROPERTIES = "Landroid/os/SystemProperties;"
+# Anti-fraud SDKs (AppsFlyer) reflect-read the raw CPU props -- ro.product.cpu.abilist*
+# and ro.product.cpu.abi -- which stay x86 under --abi-decouple so install/execution
+# work. For app UIDs, answer those keys from the ro.abispoof.* values Build already
+# reports, so SystemProperties.get tells the same arm64 story as Build. Everything
+# else, every non-app process (system_server et al.), and builds without abispoof
+# (ro.abispoof.* empty -> fall through) are untouched: a read-only app-view change,
+# no effect on the real runtime.
+_ABI_PROP_SPOOF = (
+    ("ro.product.cpu.abilist",   "ro.abispoof.abilist"),
+    ("ro.product.cpu.abilist64", "ro.abispoof.abilist64"),
+    ("ro.product.cpu.abilist32", "ro.abispoof.abilist32"),
+    ("ro.product.cpu.abi",       "ro.abispoof.abilist64"),
+)
+
+
+def _sysprop_spoof_block(tag):
+    lines = ["    invoke-static {}, Landroid/os/Process;->myUid()I",
+             "    move-result v0",
+             "    const/16 v1, 0x2710",
+             f"    if-lt v0, v1, :{tag}_orig"]
+    for i, (key, spoof) in enumerate(_ABI_PROP_SPOOF):
+        nxt = f":{tag}_k{i}"
+        lines += [f'    const-string v1, "{key}"',
+                  "    invoke-virtual {p0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z",
+                  "    move-result v1",
+                  f"    if-eqz v1, {nxt}",
+                  f'    const-string v1, "{spoof}"',
+                  "    invoke-static {v1}, Landroid/os/SystemProperties;->native_get(Ljava/lang/String;)Ljava/lang/String;",
+                  "    move-result-object v1",
+                  "    invoke-virtual {v1}, Ljava/lang/String;->isEmpty()Z",
+                  "    move-result v2",
+                  f"    if-nez v2, {nxt}",
+                  "    return-object v1",
+                  f"    {nxt}"]
+    lines.append(f"    :{tag}_orig")
+    return "\n".join(lines)
+
+
+def _sysprop_method(signature, tag, native_args, registers):
+    param = ('    .param p0, "key"    # Ljava/lang/String;\n'
+             + ('    .param p1, "def"    # Ljava/lang/String;\n' if "p1" in native_args else ""))
+    return (f".method public static whitelist {signature}\n"
+            f"    .registers {registers}\n{param}"
+            "    .annotation runtime Landroid/annotation/SystemApi;\n    .end annotation\n"
+            f"{_sysprop_spoof_block(tag)}\n"
+            f"    invoke-static {{{native_args}}}, Landroid/os/SystemProperties;->native_get({'Ljava/lang/String;' * native_args.count('p')})Ljava/lang/String;\n"
+            "    move-result-object v0\n    return-object v0\n.end method")
+
+
+def patch_system_properties_smali(path):
+    text = path.read_text()
+    methods = (
+        (r"get\(Ljava/lang/String;\)Ljava/lang/String;",
+         _sysprop_method("get(Ljava/lang/String;)Ljava/lang/String;", "redro_g1", "p0", 4)),
+        (r"get\(Ljava/lang/String;Ljava/lang/String;\)Ljava/lang/String;",
+         _sysprop_method("get(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "redro_g2", "p0, p1", 5)),
+    )
+    for sig, replacement in methods:
+        pattern = re.compile(r"(?m)^\.method public static (?:whitelist )?" + sig + r"\n.*?^\.end method\n", re.S)
+        if len(pattern.findall(text)) != 1:
+            raise RuntimeError(f"Expected one SystemProperties.{sig} in framework.jar")
+        text = pattern.sub(replacement.replace("\\", "\\\\") + "\n", text, count=1)
+    if "redro_g1_orig" not in text or "redro_g2_orig" not in text:
+        raise RuntimeError("SystemProperties ABI patch did not apply")
+    path.write_text(text)
+
+
 def _chain(*patchers):
     def apply(path):
         for patcher in patchers:
@@ -214,6 +282,8 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, display=False, c
     if architecture:
         pending["Landroid/app/ActivityThread;"] = (
             "android/app/ActivityThread.smali", _patch_activity_thread_smali)
+        pending[SYSTEM_PROPERTIES] = (
+            "android/os/SystemProperties.smali", patch_system_properties_smali)
     if build:
         pending["Landroid/os/Build;"] = ("android/os/Build.smali", _chain(*build))
     if zygote:

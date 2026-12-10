@@ -201,6 +201,17 @@ public final class ProbeActivity extends Activity {
         // treats os.arch as unchangeable (set once at VM init from the real ISA), so
         // it reports the x86_64 execution ISA regardless of the arm64 Build ABI.
         values.put("os_arch", System.getProperty("os.arch"));
+        // Mimic AppsFlyer's anti-fraud read: reflect android.os.SystemProperties.get on
+        // the raw CPU props. These must report the arm64 story, not the x86 runtime.
+        try {
+            java.lang.reflect.Method get = Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class);
+            values.put("sysprop_abilist", get.invoke(null, "ro.product.cpu.abilist"));
+            values.put("sysprop_abilist64", get.invoke(null, "ro.product.cpu.abilist64"));
+            values.put("sysprop_abi", get.invoke(null, "ro.product.cpu.abi"));
+        } catch (Throwable t) {
+            values.put("sysprop_abilist", "exc:" + t.getClass().getSimpleName());
+        }
 
         BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
         values.put("bluetooth_adapter", bluetooth != null && bluetooth.getAdapter() != null);
