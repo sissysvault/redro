@@ -42,6 +42,7 @@ import drm_profile
 import seed_identity
 import native_bridge as nbridge
 import runtime_profile
+import network_profile
 from memory_profile import ram_mib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -413,6 +414,26 @@ def apply_seed(a, p):
     if not seed:
         return
     p["serialno"] = seed_identity.serialno(seed)
+
+def apply_network(a, p, instance):
+    """--connectivity: pick the SIM carrier for the egress IP's country (or --country)
+    and the Wi-Fi identity; --seed, else the profile and instance, makes them repeat."""
+    if not getattr(a, "connectivity", False):
+        return
+    country = a.country
+    if not country:
+        try:
+            country = network_profile.detect_country(getattr(a, "network", None))
+        except Exception as e:
+            sys.exit(f"--connectivity: could not find the egress IP's country ({e}). Pass --country.")
+    seed = a.__dict__.get("seed") or f"{p.get('id', '')}:{instance}"
+    try:
+        p["network"] = network_profile.values(seed, country)
+    except ValueError as e:
+        sys.exit(f"--connectivity: {e}. Pass --country with one of them.")
+    v = p["network"]
+    print(f"[*] network : {v['operator_name']} ({v['operator_numeric']}, {v['country']}), "
+          f"Wi-Fi {v['ssid']} {v['frequency']} MHz {v['rssi']} dBm")
 
 SEED_SCRIPT = "system/bin/redro_seed_ids.sh"
 SEED_RC = "system/etc/init/zz_redro_seed.rc"
@@ -901,6 +922,7 @@ def cmd_build(a):
         a.base = f"redroid/redroid:{release}-latest"
     apply_seed(a, p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
+    apply_network(a, p, "")
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     print(f"[*] base    : {a.base}")
@@ -1006,10 +1028,16 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             refresh_hz=p.get("refresh_hz") or DEFAULT_REFRESH_HZ,
             supported_refresh_hz=p.get("supported_refresh_hz"),
             camera_ids=camera_ids_for_profile(p) if a.camera_spoof else None,
-            ram_mib=profile_ram, widevine_profile=p if a.widevine else None)
+            ram_mib=profile_ram, widevine_profile=p if a.widevine else None,
+            network=network_profile.properties(p["network"]) if p.get("network") else None)
         write_ctx_file(ctx, runtime_profile.RC, runtime_profile.rc(props), runtime_profile.RC_MODE)
         copied.append(runtime_profile.RC)
         print(f"    + /{runtime_profile.RC} ({len(props)} hidden profile values)")
+        if p.get("network"):
+            for path, (content, file_mode) in network_profile.overlay_files(p["network"]).items():
+                write_ctx_file(ctx, path, content, file_mode)
+                copied.append(path)
+            print(f"    + telephony features and gsm.* properties ({p['network']['operator_name']})")
         if a.__dict__.get("seed"):
             script, rc = seed_boot_files(a.seed)
             write_ctx_file(ctx, SEED_SCRIPT, script, 0o755)
@@ -1028,12 +1056,27 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 architecture=everything or architecture, display=True,
                 camera=everything or a.camera_spoof, memory=everything or profile_ram is not None,
                 widevine=everything or a.widevine,
+                telephony=everything or a.connectivity,
                 system_server_root_group=bool(native_bridge),
             )
         except Exception as e:
             sys.exit(f"App profile framework patch failed: {e}")
         framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
         print("    + /system/framework/framework.jar (app profile hooks)")
+        if everything or a.connectivity:
+            # Wi-Fi and connectivity live in their APEX jars (flattened on these bases).
+            for jar, patches in ((network_profile.WIFI_JAR, network_profile.WIFI_PATCHES),
+                                 (network_profile.CONNECTIVITY_JAR, network_profile.CONNECTIVITY_PATCHES)):
+                data, file_mode = cp_bytes(cid, jar)
+                if data is None:
+                    sys.exit(f"--connectivity needs /{jar} in the base image (a flattened APEX)")
+                dst = _stage_file(ctx, jar, data, file_mode)
+                try:
+                    abi_framework.patch_jar(dst, api or int(p["sdk"]), network_profile.pending(patches))
+                except Exception as e:
+                    sys.exit(f"--connectivity patch of /{jar} failed: {e}")
+                framework_copies.append(f"COPY {jar} /{jar}")
+                print(f"    + /{jar} (reports Wi-Fi to apps)")
         if everything or a.widevine:
             # MediaDrm's property natives are renamed; libmedia_jni registers them by name.
             for lib in drm_profile.MEDIA_JNI:
@@ -1326,7 +1369,7 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
 # The machinery of every layer; profiles choose their layers at launch.
 BASE_LAYERS = ("abi_decouple", "uname_spoof", "hal_rename", "disp_rename", "gl_spoof", "sensors",
                "health", "gnss", "nfc", "vibrator", "audio", "widevine", "fingerprint",
-               "camera_spoof", "block_rootfs")
+               "camera_spoof", "connectivity", "block_rootfs")
 PROFILE_LAYERS = tuple(layer for layer in BASE_LAYERS if layer != "disp_rename") + (
     "abi_spoof", "gms_checkin", "lights")
 
@@ -1553,6 +1596,7 @@ def cmd_run(a):
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     apply_seed(a, p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p, name)
+    apply_network(a, p, name)
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     image_info = {}
@@ -1676,6 +1720,9 @@ def add_layer_flags(s, image_flags=True):
     s.add_argument("--camera-spoof", action="store_true",
                            help="declare camera features and use profile IDs if Camera2 reports none")
     s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
+    s.add_argument("--connectivity", action="store_true",
+                   help="report Wi-Fi as the active network and a SIM on a carrier of the egress IP's country")
+    s.add_argument("--country", help="ISO country for --connectivity's carrier instead of looking up the egress IP")
     if image_flags:
         s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
         s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")

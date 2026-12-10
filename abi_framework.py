@@ -18,6 +18,7 @@ from camera_profile import CAMERA_MANAGER, patch_camera_manager_smali
 from drm_profile import MEDIA_DRM, patch_media_drm_smali
 from display_profile import DISPLAY, patch_display_smali
 from memory_profile import ACTIVITY_MANAGER, patch_memory_smali
+import network_profile
 import runtime_profile
 
 
@@ -198,12 +199,45 @@ def _chain(*patchers):
 
 
 def patch_framework_jar(jar_path, api=33, *, architecture=True, display=False, camera=False,
-                        memory=False, widevine=False, system_server_root_group=False):
+                        memory=False, widevine=False, telephony=False, system_server_root_group=False):
     """Apply the requested app-facing hooks in one framework rebuild.
 
-    The display, camera, memory and Widevine hooks hold no profile values: zygote
-    loads those at boot (runtime_profile), so one framework serves every profile."""
+    The display, camera, memory, Widevine and telephony hooks hold no profile values:
+    zygote loads those at boot (runtime_profile), so one framework serves every profile."""
+    pending = {}
+    loader = display or camera or memory or widevine or telephony
+    build = [_patch_build_smali] if architecture else []
+    zygote = [patch_zygote_init_smali] if system_server_root_group else []
+    if loader:
+        build.append(runtime_profile.patch_build_smali)
+        zygote.append(runtime_profile.patch_zygote_init_smali)
+    if architecture:
+        pending["Landroid/app/ActivityThread;"] = (
+            "android/app/ActivityThread.smali", _patch_activity_thread_smali)
+    if build:
+        pending["Landroid/os/Build;"] = ("android/os/Build.smali", _chain(*build))
+    if zygote:
+        pending[ZYGOTE_INIT] = ("com/android/internal/os/ZygoteInit.smali", _chain(*zygote))
+    if display:
+        pending[DISPLAY] = ("android/view/Display.smali", partial(patch_display_smali, api=api))
+    if camera:
+        pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
+                                   patch_camera_manager_smali)
+    if widevine:
+        pending[MEDIA_DRM] = ("android/media/MediaDrm.smali", partial(patch_media_drm_smali, api=api))
+    if memory:
+        pending[ACTIVITY_MANAGER] = ("android/app/ActivityManager.smali",
+                                     partial(patch_memory_smali, api=api))
+    if telephony:
+        pending.update(network_profile.pending({network_profile.TELEPHONY_MANAGER:
+                                                network_profile.patch_telephony_smali}))
+    return patch_jar(jar_path, api, pending)
+
+
+def patch_jar(jar_path, api, pending):
+    """Rebuild the DEX files holding `pending` classes ({descriptor: (smali path, patcher)})."""
     jar_path = os.path.abspath(jar_path)
+    pending = dict(pending)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
         root = os.path.abspath(temp)
         with zipfile.ZipFile(jar_path, "r") as source:
@@ -211,30 +245,6 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, display=False, c
             entries = {info.filename: source.read(info.filename) for info in infos}
         patches = {}
         original_classes = {}
-        pending = {}
-        loader = display or camera or memory or widevine
-        build = [_patch_build_smali] if architecture else []
-        zygote = [patch_zygote_init_smali] if system_server_root_group else []
-        if loader:
-            build.append(runtime_profile.patch_build_smali)
-            zygote.append(runtime_profile.patch_zygote_init_smali)
-        if architecture:
-            pending["Landroid/app/ActivityThread;"] = (
-                "android/app/ActivityThread.smali", _patch_activity_thread_smali)
-        if build:
-            pending["Landroid/os/Build;"] = ("android/os/Build.smali", _chain(*build))
-        if zygote:
-            pending[ZYGOTE_INIT] = ("com/android/internal/os/ZygoteInit.smali", _chain(*zygote))
-        if display:
-            pending[DISPLAY] = ("android/view/Display.smali", partial(patch_display_smali, api=api))
-        if camera:
-            pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
-                                       patch_camera_manager_smali)
-        if widevine:
-            pending[MEDIA_DRM] = ("android/media/MediaDrm.smali", partial(patch_media_drm_smali, api=api))
-        if memory:
-            pending[ACTIVITY_MANAGER] = ("android/app/ActivityManager.smali",
-                                         partial(patch_memory_smali, api=api))
         if pending:
             for name, data in entries.items():
                 if not re.fullmatch(r"classes\d*\.dex", name):
@@ -252,7 +262,7 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, display=False, c
                 if not pending:
                     break
             if pending:
-                raise RuntimeError(f"Classes missing from framework.jar: {', '.join(pending)}")
+                raise RuntimeError(f"Classes missing from {os.path.basename(jar_path)}: {', '.join(pending)}")
 
         patched = {}
         for dex_name, class_patches in patches.items():

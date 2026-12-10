@@ -35,6 +35,18 @@ FIELDS = {
     "redroMemBytes": ("J", MEMORY_BYTES, "long"),
     "redroWidevineSalt": ("Ljava/lang/String;", WIDEVINE_SALT, "string"),
     "redroWidevineSystemId": ("Ljava/lang/String;", WIDEVINE_SYSTEM_ID, "string"),
+    # network_profile: empty tel.numeric / wifi.ssid = that layer off
+    "redroTelNumeric": ("Ljava/lang/String;", PREFIX + "tel.numeric", "string"),
+    "redroTelName": ("Ljava/lang/String;", PREFIX + "tel.name", "string"),
+    "redroTelCountry": ("Ljava/lang/String;", PREFIX + "tel.country", "string"),
+    "redroTelNetType": ("I", PREFIX + "tel.net_type", "int"),
+    "redroWifiSsid": ("Ljava/lang/String;", PREFIX + "wifi.ssid", "string"),
+    "redroWifiBssid": ("Ljava/lang/String;", PREFIX + "wifi.bssid", "string"),
+    "redroWifiMac": ("Ljava/lang/String;", PREFIX + "wifi.mac", "string"),
+    "redroWifiRssi": ("I", PREFIX + "wifi.rssi", "int"),
+    "redroWifiFreq": ("I", PREFIX + "wifi.freq", "int"),
+    "redroWifiSpeed": ("I", PREFIX + "wifi.speed", "int"),
+    "redroWifiStd": ("I", PREFIX + "wifi.std", "int"),
 }
 
 
@@ -58,7 +70,7 @@ def widevine_system_id(profile):
 
 
 def properties(*, refresh_hz=None, supported_refresh_hz=None, camera_ids=None,
-               ram_mib=None, widevine_profile=None):
+               ram_mib=None, widevine_profile=None, network=None):
     """The hidden properties for one profile; omitted layers keep the real values."""
     props = {}
     if refresh_hz is not None:
@@ -74,15 +86,21 @@ def properties(*, refresh_hz=None, supported_refresh_hz=None, camera_ids=None,
     if widevine_profile is not None:
         props[WIDEVINE_SALT] = widevine_salt(widevine_profile)
         props[WIDEVINE_SYSTEM_ID] = widevine_system_id(widevine_profile)
+    if network:
+        props.update(network)    # network_profile.properties(); names may hold spaces
     for name, value in props.items():
-        if not value or any(c in value for c in " \t\n\\\"'#"):
+        if not value or value != value.strip() or any(c in value for c in "\t\n\\\"'#$"):
             raise ValueError(f"{name} has an unsafe value: {value!r}")
     return props
 
 
+def _quote(value):
+    return f'"{value}"' if " " in value else value
+
+
 def rc(props):
     """Init sets the properties itself; the file is readable by root only."""
-    lines = "".join(f"    setprop {name} {value}\n" for name, value in sorted(props.items()))
+    lines = "".join(f"    setprop {name} {_quote(value)}\n" for name, value in sorted(props.items()))
     return f"on early-init\n{lines}" if lines else ""
 
 

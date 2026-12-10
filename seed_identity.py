@@ -57,6 +57,11 @@ def _hkdf(seed, info, length):
     return okm[:length]
 
 
+def derive(seed, label, length):
+    """`length` bytes for a caller-named label (labels must not repeat LABELS)."""
+    return _hkdf(seed, label, length)
+
+
 def _base36ish(data, alphabet, length):
     n = int.from_bytes(data, "big")
     out = ""

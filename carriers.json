@@ -1,0 +1,9 @@
+{
+  "_comment": "Mobile carriers per ISO country: [MCC+MNC, operator name as phones display it]. A run picks one for the egress IP's country. India codes are per telecom circle (Delhi, Mumbai, Karnataka).",
+  "in": [
+    ["40410", "airtel"], ["40492", "airtel"], ["40445", "airtel"],
+    ["405872", "Jio"], ["405874", "Jio"], ["405861", "Jio"],
+    ["40411", "Vi India"], ["40420", "Vi India"], ["40486", "Vi India"]
+  ],
+  "us": [["310260", "T-Mobile"], ["310410", "AT&T"], ["311480", "Verizon"]]
+}
