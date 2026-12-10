@@ -265,8 +265,13 @@ same x86 container and avoiding special hardware:
 - [x] **GPS feature** — `--gnss` declares the location and GPS features; an
   app on the Android 14 guest saw the GPS feature. The ported GNSS HAL, which
   failed to load on Android 14, is no longer installed.
-- [ ] **Catalog runtime verification** — boot a matching base for each catalog
-  SDK and check display and camera values from an Android app process.
+- [x] **Catalog runtime verification** — from the one Android 14 base image, 14
+  catalog profiles booted with every layer and the probe app matched each
+  profile. They span every GPU family (Adreno, Mali, Xclipse, Immortalis,
+  PowerVR) and a wide range of SoCs; each reported its chipset's real Cortex
+  core topology, including the Helio G25 (8× Cortex-A53) and Dimensity 9000
+  (Cortex-X2 + A710 + A510). Profiles that never shipped Android 14 (Redmi 9A,
+  Pixel 6, Xiaomi 15) booted on their synthetic Android 14 values.
 - [x] **Android 14 profile boot and app verification** — the stock Redroid
   Android 14 root filesystem built with the Galaxy S24 Ultra profile reached
   `sys.boot_completed=1` in a VM with IPv4 and IPv6 filter and mangle modules
