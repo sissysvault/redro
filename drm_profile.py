@@ -7,8 +7,9 @@ guest serial) and the plugin's descriptive string properties. Sessions, keys and
 decryption remain unavailable.
 """
 
-import hashlib
 import re
+
+from runtime_profile import field
 
 MEDIA_DRM = "Landroid/media/MediaDrm;"
 _UUID = "Ljava/util/UUID;"
@@ -42,19 +43,19 @@ def patch_media_jni(data):
     return data
 
 
-def _string_properties(profile, api):
-    seed = int(hashlib.sha256(f"widevine-system-id:{profile.get('model', '')}".encode()).hexdigest(), 16)
+def _string_properties(api):
+    """Fixed CDM strings; systemId is per profile (runtime_profile)."""
     return {
         "vendor": "Google",
         "version": _CDM_VERSION.get(api, "17.0.0"),
         "description": "Widevine CDM",
         "algorithms": "{AES/CBC/NoPadding,HmacSHA256}",
         "securityLevel": "L1",
-        "systemId": str(4000 + seed % 16000),
     }
 
 
-def patch_media_drm_smali(path, profile, api):
+def patch_media_drm_smali(path, api):
+    """Answer for app UIDs when zygote loaded a Widevine salt (runtime_profile)."""
     text = path.read_text()
     if "redroWidevine" in text:
         raise RuntimeError("MediaDrm is already patched. Use an unpatched base image.")
@@ -107,15 +108,21 @@ def patch_media_drm_smali(path, profile, api):
     text = text.replace("# instance fields\n", f"# instance fields\n.field private redroWidevine:Z\n", 1) \
         if "# instance fields\n" in text else re.sub(r"(?m)^(\.field )", r".field private redroWidevine:Z\n\1", text, count=1)
 
-    salt = hashlib.sha256(f"widevine-device:{profile.get('model', '')}:{profile.get('product', '')}".encode()).hexdigest()[:16]
-    properties = _string_properties(profile, api)
+    properties = _string_properties(api)
     lookups = "\n".join(f"""    const-string v0, "{key}"
     invoke-virtual {{v0, p0}}, {_STRING}->equals(Ljava/lang/Object;)Z
     move-result v0
     if-eqz v0, :not_{key}
     const-string v0, "{value}"
     return-object v0
-    :not_{key}""" for key, value in properties.items())
+    :not_{key}""" for key, value in properties.items()) + f"""
+    const-string v0, "systemId"
+    invoke-virtual {{v0, p0}}, {_STRING}->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :not_systemId
+    sget-object v0, {field("redroWidevineSystemId")}
+    return-object v0
+    :not_systemId"""
 
     def scheme_wrapper(signature, params):
         regs = len(params) + 1
@@ -147,6 +154,11 @@ def patch_media_drm_smali(path, profile, api):
     .registers 3
     const/4 v0, 0x0
     if-eqz p0, :done
+    sget-object v1, {field("redroWidevineSalt")}
+    if-eqz v1, :done
+    invoke-virtual {{v1}}, {_STRING}->isEmpty()Z
+    move-result v1
+    if-nez v1, :done
     invoke-static {{}}, {MEDIA_DRM}->redroWidevineUuid(){_UUID}
     move-result-object v1
     invoke-virtual {{v1, p0}}, {_UUID}->equals(Ljava/lang/Object;)Z
@@ -166,8 +178,10 @@ def patch_media_drm_smali(path, profile, api):
     invoke-static {{v0}}, Landroid/os/SystemProperties;->get({_STRING}){_STRING}
     move-result-object v0
     new-instance v1, Ljava/lang/StringBuilder;
-    const-string v2, "{salt}:"
+    sget-object v2, {field("redroWidevineSalt")}
     invoke-direct {{v1, v2}}, Ljava/lang/StringBuilder;-><init>({_STRING})V
+    const-string v2, ":"
+    invoke-virtual {{v1, v2}}, Ljava/lang/StringBuilder;->append({_STRING})Ljava/lang/StringBuilder;
     invoke-virtual {{v1, v0}}, Ljava/lang/StringBuilder;->append({_STRING})Ljava/lang/StringBuilder;
     invoke-virtual {{v1}}, Ljava/lang/StringBuilder;->toString(){_STRING}
     move-result-object v0

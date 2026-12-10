@@ -38,6 +38,7 @@ from camera_profile import camera_ids_for_profile
 from display_profile import refresh_rate_bits
 import memory_profile
 import drm_profile
+import runtime_profile
 from memory_profile import ram_mib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,7 @@ PROFILE_DIR = os.path.join(HERE, "profiles")
 SOCS = os.path.join(HERE, "socs.json")
 SOC_IDENTITY = os.path.join(HERE, "soc_identity.json")
 DISPLAY_PREFIX_LABEL = "io.redro.display-arg-prefix"
+BASE_LABEL = "io.redro.base-sdk"   # a profile-independent base; profiles apply at launch
 ANDROID_11_BOOT_IMAGE = "/apex/com.android.art/javalib/boot.art"
 HIDE_ROOT_RC = "system/etc/init/zz_redro_hide_root.rc"
 # The compositor renders at DEFAULT_RENDER_FPS unless a profile sets render_fps. Apps
@@ -579,8 +581,11 @@ def scrub_tokens(text, base, p):
     return "\n".join(out) + "\n"
 
 # ---------------- docker / base extraction ----------------
-def extract(base):
-    cid = subprocess.run(["docker","create",base],check=True,text=True,capture_output=True).stdout.strip()
+def extract(base, cid=None):
+    """build.prop files of an image, or of the created container cid."""
+    owned = cid is None
+    if owned:
+        cid = subprocess.run(["docker","create",base],check=True,text=True,capture_output=True).stdout.strip()
     out = {}
     try:
         for path in PROP_FILES:
@@ -589,7 +594,8 @@ def extract(base):
             tf = tarfile.open(fileobj=io.BytesIO(r.stdout))
             out[path] = tf.extractfile(tf.getmembers()[0]).read().decode("utf-8","replace")
     finally:
-        subprocess.run(["docker","rm",cid],capture_output=True)
+        if owned:
+            subprocess.run(["docker","rm",cid],capture_output=True)
     return out
 
 def base_atoms(propmap):
@@ -824,199 +830,206 @@ def cmd_build(a):
         _build_image(a, p, propmap, base, ctx)
 
 
-def _build_image(a, p, propmap, base, ctx):
+def _stage_file(ctx, path, data, mode):
+    dst = os.path.join(ctx, path)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, "wb") as target:
+        target.write(data)
+    os.chmod(dst, mode)
+    return dst
+
+
+def _build_image(a, p, propmap, base, ctx, mode="build", cid=None):
+    """Stage an image's files in ctx.
+
+    mode "build": one image with the profile baked in. "base": only the
+    profile-independent machinery, for every layer; profiles are applied at
+    launch. "profile": the per-container files for a base image, read from the
+    created container cid; returns the boot arguments they need."""
+    machinery, profile = mode != "profile", mode != "base"
+    owned = cid is None
+    if owned:
+        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+    try:
+        return _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid)
+    finally:
+        if owned:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+
+
+def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
     copied = []
+    df = []
+    boot = {}
+    api = int(base["sdk"] or (p or {}).get("sdk") or 0)
     native_bridge = None
-    hw = p.get("board") or p["device"]            # real ro.hardware for this device
-    extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
-    for path, part in PROP_FILES.items():
-        if path not in propmap: continue
-        txt = scrub_tokens(propmap[path], base, p)
-        txt = apply_keys(txt, identity_keys(path, part, p))
-        if path == "system/build.prop":
-            txt = apply_keys(txt, hardening_keys())
-            gles_version = p.get("opengles_version")
-            if a.gl_spoof and gles_version is not None:
-                txt = apply_keys(txt, {"ro.opengles.version": str(gles_version)})
-        if path == "vendor/build.prop" and extra_vendor:
-            txt = apply_keys(txt, extra_vendor)
-        if a.abi_spoof and not a.abi_decouple:
-            txt = apply_keys(txt, abi_keys(part, glob=(path == "system/build.prop")))
-        if a.abi_decouple and path == "system/build.prop":
-            txt = apply_keys(txt, abi_app_keys(p))
-        if a.uname_spoof and path == "system/build.prop":
-            txt = apply_keys(txt, {"ro.unamespoof.enabled": "1"})
-        bridge = re.search(rf"(?m)^{re.escape(NATIVE_BRIDGE_PROP)}=(.+)$", txt)
-        if bridge and bridge[1].strip() != "0":
-            # Zygote receives the library as a runtime option instead (see below).
-            native_bridge = bridge[1].strip()
-            txt = apply_keys(txt, {NATIVE_BRIDGE_PROP: "0"})
-        dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
-        with open(dst, "w") as target:
-            target.write(txt)
-        os.chmod(dst, 0o644)  # init refuses group/world-writable prop files
-        copied.append(path); print(f"    + /{path}")
-    # /proc and native uname layers share the early-boot architecture service.
-    if not a.no_arch_spoof or a.uname_spoof:
-        socs = arch_spoof.load_socs(SOCS)
-        for path, (content, mode) in arch_spoof.files(
-            p, socs, proc_spoof=not a.no_arch_spoof, uname_spoof=a.uname_spoof,
-            static_battery=not a.health,
-        ).items():
-            dst = os.path.join(ctx, path)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "w") as target:
-                target.write(content)
-            os.chmod(dst, mode)
-            copied.append(path)
-            print(f"    + /{path} (arch-spoof)")
+    hw = (p.get("board") or p["device"]) if profile else None   # real ro.hardware for this device
+    if mode == "base":
+        # The base enables the app ABI layer, which turns the bridge on.
+        native_bridge = abi_app_keys({})[NATIVE_BRIDGE_PROP]
+    if profile:
+        extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
+        for path, part in PROP_FILES.items():
+            if path not in propmap: continue
+            txt = scrub_tokens(propmap[path], base, p)
+            txt = apply_keys(txt, identity_keys(path, part, p))
+            if path == "system/build.prop":
+                txt = apply_keys(txt, hardening_keys())
+                gles_version = p.get("opengles_version")
+                if a.gl_spoof and gles_version is not None:
+                    txt = apply_keys(txt, {"ro.opengles.version": str(gles_version)})
+                if api == 30:
+                    # Android 11 zygote aborts when the system boot image extension
+                    # no longer matches the patched framework.jar. Start from the ART
+                    # APEX image so the remaining boot jars load from their DEX files.
+                    txt = apply_keys(txt, {"dalvik.vm.boot-image": ANDROID_11_BOOT_IMAGE})
+                    print(f"    + dalvik.vm.boot-image={ANDROID_11_BOOT_IMAGE} (patched framework)")
+            if path == "vendor/build.prop" and extra_vendor:
+                txt = apply_keys(txt, extra_vendor)
+            if a.abi_spoof and not a.abi_decouple:
+                txt = apply_keys(txt, abi_keys(part, glob=(path == "system/build.prop")))
+            if a.abi_decouple and path == "system/build.prop":
+                txt = apply_keys(txt, abi_app_keys(p))
+            if a.uname_spoof and path == "system/build.prop":
+                txt = apply_keys(txt, {"ro.unamespoof.enabled": "1"})
+            bridge = re.search(rf"(?m)^{re.escape(NATIVE_BRIDGE_PROP)}=(.+)$", txt)
+            if bridge and bridge[1].strip() != "0":
+                # Zygote receives the library as a runtime option instead (see below).
+                native_bridge = bridge[1].strip()
+                txt = apply_keys(txt, {NATIVE_BRIDGE_PROP: "0"})
+            # init refuses group/world-writable prop files
+            _stage_file(ctx, path, txt.encode(), 0o644)
+            copied.append(path); print(f"    + /{path}")
+        # /proc and native uname layers share the early-boot architecture service.
+        if not a.no_arch_spoof or a.uname_spoof:
+            socs = arch_spoof.load_socs(SOCS)
+            for path, (content, file_mode) in arch_spoof.files(
+                p, socs, proc_spoof=not a.no_arch_spoof, uname_spoof=a.uname_spoof,
+                static_battery=not a.health,
+            ).items():
+                write_ctx_file(ctx, path, content, file_mode)
+                copied.append(path)
+                print(f"    + /{path} (arch-spoof)")
 
     framework_copies = []
     architecture = a.abi_decouple or a.uname_spoof
-    refresh_hz = p.get("refresh_hz") or DEFAULT_REFRESH_HZ
-    camera_ids = camera_ids_for_profile(p) if a.camera_spoof else None
-    profile_ram = ram_mib(p)
-    if architecture or refresh_hz is not None or camera_ids or profile_ram is not None or native_bridge or a.widevine:
-        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
+    profile_ram = ram_mib(p) if profile else None
+    if profile:
+        # The framework reads these at boot; an init file only root can read sets them.
+        props = runtime_profile.properties(
+            refresh_hz=p.get("refresh_hz") or DEFAULT_REFRESH_HZ,
+            supported_refresh_hz=p.get("supported_refresh_hz"),
+            camera_ids=camera_ids_for_profile(p) if a.camera_spoof else None,
+            ram_mib=profile_ram, widevine_profile=p if a.widevine else None)
+        write_ctx_file(ctx, runtime_profile.RC, runtime_profile.rc(props), runtime_profile.RC_MODE)
+        copied.append(runtime_profile.RC)
+        print(f"    + /{runtime_profile.RC} ({len(props)} hidden profile values)")
+    if machinery:
+        everything = mode == "base"
+        framework, file_mode = cp_bytes(cid, "system/framework/framework.jar")
+        if framework is None:
+            sys.exit("App profile overrides require system/framework/framework.jar in the base image")
+        dst = _stage_file(ctx, "system/framework/framework.jar", framework, file_mode)
         try:
-            framework, mode = cp_bytes(cid, "system/framework/framework.jar")
-            if framework is None:
-                sys.exit("App profile overrides require system/framework/framework.jar in the base image")
-            dst = os.path.join(ctx, "system/framework/framework.jar")
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "wb") as f:
-                f.write(framework)
-            os.chmod(dst, mode)
-            try:
-                abi_framework.patch_framework_jar(
-                    dst, api=int(base["sdk"] or p["sdk"]),
-                    architecture=architecture, refresh_hz=refresh_hz,
-                    supported_refresh_hz=p.get("supported_refresh_hz"),
-                    camera_ids=camera_ids, ram_mib=profile_ram,
-                    system_server_root_group=bool(native_bridge),
-                    widevine_profile=p if a.widevine else None,
-                )
-            except Exception as e:
-                sys.exit(f"App profile framework patch failed: {e}")
-            framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
-            if a.widevine:
-                # MediaDrm's property natives are renamed; libmedia_jni registers them by name.
-                for lib in drm_profile.MEDIA_JNI:
-                    data, mode = cp_bytes(cid, lib)
-                    if data is None:
-                        continue
-                    try:
-                        data = drm_profile.patch_media_jni(data)
-                    except RuntimeError as e:
-                        sys.exit(f"Widevine identity: {e}")
-                    dst = os.path.join(ctx, lib)
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    with open(dst, "wb") as target:
-                        target.write(data)
-                    os.chmod(dst, mode)
-                    framework_copies.append(f"COPY {lib} /{lib}")
-                    print(f"    + /{lib} (MediaDrm property natives renamed for Widevine identity)")
-            print("    + /system/framework/framework.jar (app profile overrides)")
-            if int(base["sdk"] or p["sdk"]) == 30 and "system/build.prop" in copied:
-                # Android 11 zygote aborts when the system boot image extension
-                # no longer matches framework.jar. Start from the ART APEX image
-                # so the remaining boot jars load from their DEX files.
-                prop = os.path.join(ctx, "system/build.prop")
-                with open(prop) as source:
-                    txt = apply_keys(source.read(), {"dalvik.vm.boot-image": ANDROID_11_BOOT_IMAGE})
-                with open(prop, "w") as target:
-                    target.write(txt)
-                print(f"    + dalvik.vm.boot-image={ANDROID_11_BOOT_IMAGE} (patched framework)")
-
-            if a.uname_spoof:
-                for arch, source in (
-                    ("libc64.so", "system/apex/com.android.runtime/lib64/bionic/libc.so"),
-                    ("libc32.so", "system/apex/com.android.runtime/lib/bionic/libc.so"),
-                ):
-                    libc, mode = cp_bytes(cid, source)
-                    if libc is None:
-                        sys.exit(f"uname spoofing requires {source} in the base image")
-                    try:
-                        libc = uname_spoof.patch_libc_bytes(libc)
-                    except Exception as e:
-                        sys.exit(f"uname libc patch failed for {source}: {e}")
-                    dst = os.path.join(ctx, "system/etc/archspoof", arch)
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    with open(dst, "wb") as f: f.write(libc)
-                    os.chmod(dst, mode)
-                    copied.append(f"system/etc/archspoof/{arch}")
-                    print(f"    + /system/etc/archspoof/{arch} (app-scoped uname)")
-        finally:
-            subprocess.run(["docker", "rm", cid], capture_output=True)
-    if profile_ram is not None:
-        binary = os.path.join(ctx, memory_profile.MEMINFO_BINARY)
-        os.makedirs(os.path.dirname(binary), exist_ok=True)
-        try:
-            memory_profile.build_meminfo_helper(binary)
+            abi_framework.patch_framework_jar(
+                dst, api=api or int(p["sdk"]),
+                architecture=everything or architecture, display=True,
+                camera=everything or a.camera_spoof, memory=everything or profile_ram is not None,
+                widevine=everything or a.widevine,
+                system_server_root_group=bool(native_bridge),
+            )
         except Exception as e:
-            sys.exit(f"/proc/meminfo layer failed: {e}")
-        rc = os.path.join(ctx, memory_profile.MEMINFO_RC)
-        os.makedirs(os.path.dirname(rc), exist_ok=True)
-        with open(rc, "w") as target:
-            target.write(memory_profile.meminfo_rc(profile_ram, arm64=not a.no_arch_spoof))
-        os.chmod(rc, 0o644)
-        copied += [memory_profile.MEMINFO_BINARY, memory_profile.MEMINFO_RC]
-        print(f"    + /{memory_profile.MEMINFO_BINARY} (/proc/meminfo reports {profile_ram} MiB to apps)")
-    if a.health:
-        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
-        try:
-            service = health_service(cid)
-        finally:
-            subprocess.run(["docker", "rm", cid], capture_output=True)
+            sys.exit(f"App profile framework patch failed: {e}")
+        framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
+        print("    + /system/framework/framework.jar (app profile hooks)")
+        if everything or a.widevine:
+            # MediaDrm's property natives are renamed; libmedia_jni registers them by name.
+            for lib in drm_profile.MEDIA_JNI:
+                data, file_mode = cp_bytes(cid, lib)
+                if data is None:
+                    continue
+                try:
+                    data = drm_profile.patch_media_jni(data)
+                except RuntimeError as e:
+                    sys.exit(f"Widevine identity: {e}")
+                _stage_file(ctx, lib, data, file_mode)
+                framework_copies.append(f"COPY {lib} /{lib}")
+                print(f"    + /{lib} (MediaDrm property natives renamed for Widevine identity)")
+        if everything or a.uname_spoof:
+            # Inert until the architecture service binds them over the runtime's libc.
+            for arch, source in (
+                ("libc64.so", "system/apex/com.android.runtime/lib64/bionic/libc.so"),
+                ("libc32.so", "system/apex/com.android.runtime/lib/bionic/libc.so"),
+            ):
+                libc, file_mode = cp_bytes(cid, source)
+                if libc is None:
+                    sys.exit(f"uname spoofing requires {source} in the base image")
+                try:
+                    libc = uname_spoof.patch_libc_bytes(libc)
+                except Exception as e:
+                    sys.exit(f"uname libc patch failed for {source}: {e}")
+                _stage_file(ctx, f"system/etc/archspoof/{arch}", libc, file_mode)
+                copied.append(f"system/etc/archspoof/{arch}")
+                print(f"    + /system/etc/archspoof/{arch} (app-scoped uname)")
+        if everything or profile_ram is not None:
+            binary = os.path.join(ctx, memory_profile.MEMINFO_BINARY)
+            os.makedirs(os.path.dirname(binary), exist_ok=True)
+            try:
+                memory_profile.build_meminfo_helper(binary)
+            except Exception as e:
+                sys.exit(f"/proc/meminfo layer failed: {e}")
+            copied.append(memory_profile.MEMINFO_BINARY)
+            print(f"    + /{memory_profile.MEMINFO_BINARY} (/proc/meminfo server)")
+    if profile and profile_ram is not None:
+        write_ctx_file(ctx, memory_profile.MEMINFO_RC,
+                       memory_profile.meminfo_rc(profile_ram, arm64=not a.no_arch_spoof), 0o644)
+        copied.append(memory_profile.MEMINFO_RC)
+        print(f"    + /{memory_profile.MEMINFO_RC} (/proc/meminfo reports {profile_ram} MiB to apps)")
+    if profile and a.health:
+        service = health_service(cid)
         if service is None:
             sys.exit("--health needs the base image's health HAL service (vendor/etc/init/*health*.rc)")
-        for path, (content, mode) in health_profile.simulator_files(p, service).items():
-            write_ctx_file(ctx, path, content, mode)
+        for path, (content, file_mode) in health_profile.simulator_files(p, service).items():
+            write_ctx_file(ctx, path, content, file_mode)
             copied.append(path)
         print(f"    + battery simulator for {service} ({health_profile.battery_capacity_mah(p)} mAh)")
-    # Redroid ships a setuid su in /system/xbin. Android 13+ bases keep that
-    # directory closed to app UIDs; close it on bases where apps can traverse it.
-    cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
-    try:
+    if machinery:
+        # Redroid ships a setuid su in /system/xbin. Android 13+ bases keep that
+        # directory closed to app UIDs; close it on bases where apps can traverse it.
         xbin = dir_mode(cid, "system/xbin")
-    finally:
-        subprocess.run(["docker", "rm", cid], capture_output=True)
-    if xbin is not None and xbin & 0o007:
-        rc = os.path.join(ctx, HIDE_ROOT_RC)
-        os.makedirs(os.path.dirname(rc), exist_ok=True)
-        with open(rc, "w") as target:
-            target.write("# Hide /system/xbin/su from app UIDs, as Android 13+ Redroid bases do.\n"
-                         "on post-fs-data\n    chmod 0750 /system/xbin\n")
-        os.chmod(rc, 0o644)
-        copied.append(HIDE_ROOT_RC)
-        print(f"    + /{HIDE_ROOT_RC} (/system/xbin {xbin:o} -> 750)")
-    if native_bridge:
-        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
-        try:
+        if xbin is not None and xbin & 0o007:
+            write_ctx_file(ctx, HIDE_ROOT_RC,
+                           "# Hide /system/xbin/su from app UIDs, as Android 13+ Redroid bases do.\n"
+                           "on post-fs-data\n    chmod 0750 /system/xbin\n", 0o644)
+            copied.append(HIDE_ROOT_RC)
+            print(f"    + /{HIDE_ROOT_RC} (/system/xbin {xbin:o} -> 750)")
+        bridge_present = native_bridge and any(
+            path_exists(cid, f"system/{lib}/{native_bridge}") for lib in ("lib64", "lib"))
+        if native_bridge:
             # Stock Redroid 15 names libnb.so but ships no translator; load nothing there.
-            bridge_present = any(path_exists(cid, f"system/{lib}/{native_bridge}") for lib in ("lib64", "lib"))
             zygotes = 0
             for rc in ZYGOTE_RCS if bridge_present else ():
-                data, mode = cp_bytes(cid, rc)
+                data, file_mode = cp_bytes(cid, rc)
                 if data is None:
                     continue
                 text = data.decode()
                 patched = text.replace(" -Xzygote ", f" -Xzygote -XX:NativeBridge={native_bridge} ")
                 if patched == text:
                     sys.exit(f"Native bridge hiding: /{rc} has no -Xzygote option")
-                write_ctx_file(ctx, rc, patched, mode)
+                write_ctx_file(ctx, rc, patched, file_mode)
                 copied.append(rc)
                 zygotes += 1
             if bridge_present and not zygotes:
                 sys.exit("Native bridge hiding: the base has no init.zygote*.rc")
-            contexts, mode = cp_bytes(cid, PROPERTY_CONTEXTS)
-            if contexts is None:
-                sys.exit(f"Native bridge hiding: the base has no /{PROPERTY_CONTEXTS}")
-        finally:
-            subprocess.run(["docker", "rm", cid], capture_output=True)
-        lines = "".join(f"{name} {SYSTEM_ONLY_CONTEXT}\n" for name in SYSTEM_ONLY_PROPS)
+        # The native bridge configuration and the framework's profile values live in a
+        # property area that app UIDs cannot open, so apps see them as unset.
+        contexts, file_mode = cp_bytes(cid, PROPERTY_CONTEXTS)
+        if contexts is None:
+            sys.exit(f"Hidden properties: the base has no /{PROPERTY_CONTEXTS}")
+        names = (SYSTEM_ONLY_PROPS if native_bridge else ()) + (runtime_profile.PREFIX,)
+        lines = "".join(f"{name} {SYSTEM_ONLY_CONTEXT}\n" for name in names)
         write_ctx_file(ctx, PROPERTY_CONTEXTS,
-                       contexts.decode().rstrip("\n") + "\n# Redro: system-only properties\n" + lines, mode)
+                       contexts.decode().rstrip("\n") + "\n# Redro: system-only properties\n" + lines, file_mode)
         copied.append(PROPERTY_CONTEXTS)
         # Android 14 and later also keep an appcompat copy of every property area.
         areas = [f"/dev/__properties__/{SYSTEM_ONLY_CONTEXT}",
@@ -1025,17 +1038,13 @@ def _build_image(a, p, propmap, base, ctx):
                        "# Keep native bridge configuration readable by root only (bionic requires a root group).\non early-init\n"
                        + "".join(f"    chown root root {area}\n    chmod 0440 {area}\n" for area in areas), 0o644)
         copied.append(SYSTEM_ONLY_RC)
-        loading = "via zygote option" if bridge_present else "absent from base, not loaded"
-        print(f"    + native bridge {native_bridge} {loading}; {NATIVE_BRIDGE_PROP}=0; "
-              f"{', '.join(SYSTEM_ONLY_PROPS)} system-only")
-    if a.audio:
+        if native_bridge:
+            loading = "via zygote option" if bridge_present else "absent from base, not loaded"
+            print(f"    + native bridge {native_bridge} {loading}; {NATIVE_BRIDGE_PROP}=0; "
+                  f"{', '.join(SYSTEM_ONLY_PROPS)} system-only")
+    if profile and a.audio:
         source = audio_profile.PRIMARY_POLICY
-        cid = subprocess.run(["docker", "create", a.base], check=True,
-                             text=True, capture_output=True).stdout.strip()
-        try:
-            config, mode = cp_bytes(cid, source)
-        finally:
-            subprocess.run(["docker", "rm", cid], capture_output=True)
+        config, file_mode = cp_bytes(cid, source)
         if config is None:
             sys.exit(f"--audio requires /{source} in the base image")
         try:
@@ -1043,57 +1052,42 @@ def _build_image(a, p, propmap, base, ctx):
         except ValueError as error:
             sys.exit(f"Audio policy patch failed: {error}")
         if policy != config:
-            destination = Path(ctx, source)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(policy)
-            destination.chmod(mode)
+            _stage_file(ctx, source, policy, file_mode)
             copied.append(source)
             print(f"    + /{source} (phone audio output ports)")
-    df = [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied] + framework_copies
+    df += [f"FROM {a.base}"] + [f"COPY {c} /{c}" for c in copied] + framework_copies
     # HAL rename layer: ro.hardware=redroid -> the device's real board name
-    if a.hal_rename:
+    if profile and a.hal_rename:
         hal_libs = ["vendor/lib64/hw/gralloc.redroid.so", "vendor/lib64/hw/hwcomposer.redroid.so",
                     "vendor/lib/hw/gralloc.redroid.so", "vendor/lib/hw/hwcomposer.redroid.so"]
-        cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
-        try:
-            for lib in hal_libs:
-                newname = lib.replace("redroid", hw)
-                dst = os.path.join(ctx, newname); os.makedirs(os.path.dirname(dst), exist_ok=True)
-                # binary-safe extract via tar stream
-                r = subprocess.run(["docker","cp",f"{cid}:/{lib}","-"],capture_output=True)
-                if r.returncode: continue
-                tf = tarfile.open(fileobj=io.BytesIO(r.stdout))
-                open(dst,"wb").write(tf.extractfile(tf.getmembers()[0]).read())
-                df.append(f"COPY {newname} /{newname}")
-                print(f"    + /{newname} (hal-rename)")
-        finally:
-            subprocess.run(["docker","rm",cid],capture_output=True)
-        # entrypoint carries ro.boot.hardware -> ro.hardware
+        for lib in hal_libs:
+            # A base image's hwcomposer already carries the display rename.
+            data, _ = cp_bytes(cid, lib)
+            if data is None: continue
+            newname = lib.replace("redroid", hw)
+            _stage_file(ctx, newname, data, 0o644)
+            df.append(f"COPY {newname} /{newname}")
+            print(f"    + /{newname} (hal-rename)")
+        # init reads ro.hardware from the boot argument
         df.append(f'ENTRYPOINT ["/init","qemu=1","androidboot.hardware={hw}"]')
-        print(f"    + entrypoint androidboot.hardware={hw}")
+        boot["androidboot.hardware"] = hw
+        print(f"    + androidboot.hardware={hw}")
     # display-prop rename layer: ro.boot.redroid_* -> ro.boot.display_*
-    if a.disp_rename:
-        cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
-        try:
-            for f in DISP_FILES:
-                data, mode = cp_bytes(cid, f)
-                if data is None: continue
-                dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as target:
-                    target.write(data)
-                os.chmod(dst, mode)
-                n = patch_disp_token(dst)
-                df.append(f"COPY {f} /{f}"); print(f"    + /{f} (disp-rename, {n} hit, mode {mode:o})")
-        finally:
-            subprocess.run(["docker","rm",cid],capture_output=True)
+    if machinery and a.disp_rename:
+        for f in DISP_FILES:
+            data, file_mode = cp_bytes(cid, f)
+            if data is None: continue
+            dst = _stage_file(ctx, f, data, file_mode)
+            n = patch_disp_token(dst)
+            df.append(f"COPY {f} /{f}"); print(f"    + /{f} (disp-rename, {n} hit, mode {file_mode:o})")
         # the HAL-renamed hwcomposer copies are already staged in ctx -> patch in place
-        if a.hal_rename:
+        if profile and a.hal_rename:
             for lib in (f"vendor/lib64/hw/hwcomposer.{hw}.so", f"vendor/lib/hw/hwcomposer.{hw}.so"):
                 pth = os.path.join(ctx, lib)
                 if os.path.exists(pth): print(f"    ~ /{lib} (disp-rename, {patch_disp_token(pth)} hit)")
         df.append(f'LABEL {DISPLAY_PREFIX_LABEL}="display"')
     # Patch Vulkan's identity. ANGLE can incorporate it into its separate GLES strings.
-    if a.gl_spoof:
+    if profile and a.gl_spoof:
         gpu = gpu_name(p)
         # GL_RENDERER / GL_VENDOR as the device's driver reports them (the catalog records
         # them from WebGL), e.g. "Adreno (TM) 750"; gpu_name() keys the Vulkan ID table.
@@ -1103,75 +1097,55 @@ def _build_image(a, p, propmap, base, ctx):
         # base's renderer implements (ANGLE 3.1, SwiftShader 3.0).
         built = datetime.datetime.fromtimestamp(int(build_date(p)[1]), datetime.timezone.utc)
         seed = int(_h(p, "gl-version"), 16)
-        cid = subprocess.run(["docker","create",a.base],check=True,text=True,capture_output=True).stdout.strip()
-        try:
-            for f in GL_FILES:
-                data, mode = cp_bytes(cid, f)
-                if data is None: continue
-                dst = os.path.join(ctx, f); os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as target:
-                    target.write(data)
-                os.chmod(dst, mode)
-                strings, ids, vk_ids = patch_gl(dst, gpu, p)
-                df.append(f"COPY {f} /{f}")
-                print(f"    + /{f} (gl-spoof -> {gpu}, {strings} strings, {ids} Vulkan ID records)")
-                if not vk_ids:
-                    print(f"    ! no Vulkan IDs known for {gpu}; add gpu_vendor_id and gpu_device_id to the profile")
-            for f in GLES_FILES:
-                data, mode = cp_bytes(cid, f)
-                if data is None:
-                    continue
-                es = "3.0" if "swiftshader" in f else "3.1"
-                gl_version = gles_profile.driver_version(gl_renderer, es, seed, built)
-                patched = (gles_profile.patch_swiftshader_identity(data, gl_renderer, gl_vendor, gl_version)
-                           if "swiftshader" in f
-                           else gles_profile.patch_angle_identity(data, gl_renderer, gl_vendor, gl_version))
-                if patched is None:
-                    print(f"    ! GLES identity unavailable for /{f} and {gl_renderer}")
-                    continue
-                dst = os.path.join(ctx, f)
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as target:
-                    target.write(patched)
-                os.chmod(dst, mode)
-                df.append(f"COPY {f} /{f}")
-                print(f"    + /{f} (GLES {gl_vendor or 'vendor'} / {gl_renderer})")
-        finally:
-            subprocess.run(["docker","rm",cid],capture_output=True)
+        for f in GL_FILES:
+            data, file_mode = cp_bytes(cid, f)
+            if data is None: continue
+            dst = _stage_file(ctx, f, data, file_mode)
+            strings, ids, vk_ids = patch_gl(dst, gpu, p)
+            df.append(f"COPY {f} /{f}")
+            print(f"    + /{f} (gl-spoof -> {gpu}, {strings} strings, {ids} Vulkan ID records)")
+            if not vk_ids:
+                print(f"    ! no Vulkan IDs known for {gpu}; add gpu_vendor_id and gpu_device_id to the profile")
+        for f in GLES_FILES:
+            data, file_mode = cp_bytes(cid, f)
+            if data is None:
+                continue
+            es = "3.0" if "swiftshader" in f else "3.1"
+            gl_version = gles_profile.driver_version(gl_renderer, es, seed, built)
+            patched = (gles_profile.patch_swiftshader_identity(data, gl_renderer, gl_vendor, gl_version)
+                       if "swiftshader" in f
+                       else gles_profile.patch_angle_identity(data, gl_renderer, gl_vendor, gl_version))
+            if patched is None:
+                print(f"    ! GLES identity unavailable for /{f} and {gl_renderer}")
+                continue
+            _stage_file(ctx, f, patched, file_mode)
+            df.append(f"COPY {f} /{f}")
+            print(f"    + /{f} (GLES {gl_vendor or 'vendor'} / {gl_renderer})")
     # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets
     hal_sets = []
-    if a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
-    if a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
-    if a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
-    if a.lights:  print("    ! --lights installs nothing: the ported lights HAL failed on Android 14 and apps cannot detect it")
-    if a.vibrator:
-        hal_sets.append(("vibrator", VIBRATOR_ASSETS))
+    if profile and a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
+    if profile and a.gnss:    hal_sets.append(("gnss", GNSS_ASSETS))
+    if profile and a.nfc:     hal_sets.append(("nfc", NFC_ASSETS))
+    if profile and a.lights:  print("    ! --lights installs nothing: the ported lights HAL failed on Android 14 and apps cannot detect it")
+    if profile and a.vibrator: hal_sets.append(("vibrator", VIBRATOR_ASSETS))
+    if machinery and a.vibrator:
         # The service links vibrator-V2-ndk; Android 14 ships it only under /system,
         # which vendor processes cannot load. Copy the base's own library to /vendor.
         lib = "android.hardware.vibrator-V2-ndk.so"
-        cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
-        try:
-            if not path_exists(cid, f"vendor/lib64/{lib}"):
-                data, mode = cp_bytes(cid, f"system/lib64/{lib}")
-                if data is None:
-                    sys.exit(f"--vibrator needs {lib} in the base image")
-                dst = os.path.join(ctx, "vendor/lib64", lib)
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(dst, "wb") as target:
-                    target.write(data)
-                os.chmod(dst, 0o644)
-                df.append(f"COPY vendor/lib64/{lib} /vendor/lib64/{lib}")
-                print(f"    + /vendor/lib64/{lib} (vibrator interface for vendor processes)")
-        finally:
-            subprocess.run(["docker", "rm", cid], capture_output=True)
-    if a.camera_spoof: hal_sets.append(("camera", CAMERA_ASSETS))
-    if a.fingerprint: hal_sets.append(("fingerprint", FINGERPRINT_ASSETS))
+        if not path_exists(cid, f"vendor/lib64/{lib}"):
+            data, _ = cp_bytes(cid, f"system/lib64/{lib}")
+            if data is None:
+                sys.exit(f"--vibrator needs {lib} in the base image")
+            _stage_file(ctx, f"vendor/lib64/{lib}", data, 0o644)
+            df.append(f"COPY vendor/lib64/{lib} /vendor/lib64/{lib}")
+            print(f"    + /vendor/lib64/{lib} (vibrator interface for vendor processes)")
+    if profile and a.camera_spoof: hal_sets.append(("camera", CAMERA_ASSETS))
+    if profile and a.fingerprint: hal_sets.append(("fingerprint", FINGERPRINT_ASSETS))
     for label, assets in hal_sets:
-        for asset, (dest, mode) in assets.items():
+        for asset, (dest, file_mode) in assets.items():
             src = os.path.join(ASSETS_DIR, asset)
             if not os.path.exists(src):
                 print(f"    ! missing asset {asset} -- skipping {label} layer"); break
-            dst = os.path.join(ctx, dest); os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(src, "rb") as source:
                 data = source.read()
             if label == "sensors" and asset.endswith("sensors-service.example"):
@@ -1183,18 +1157,14 @@ def _build_image(a, p, propmap, base, ctx):
                     print(f"    ~ sensor metadata: {', '.join(changed)}")
                 else:
                     print("    ! generic sensor metadata retained; profile may set sensor_metadata")
-            with open(dst, "wb") as target:
-                target.write(data)
-            os.chmod(dst, mode)
-            df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} ({label}, {mode:o})")
-    if a.gms_checkin:
-        for path, (content, mode) in gms_checkin.files().items():
-            dst = os.path.join(ctx, path); os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "w") as f: f.write(content)
-            os.chmod(dst, mode)
+            _stage_file(ctx, dest, data, file_mode)
+            df.append(f"COPY {dest} /{dest}"); print(f"    + /{dest} ({label}, {file_mode:o})")
+    if profile and a.gms_checkin:
+        for path, (content, file_mode) in gms_checkin.files().items():
+            write_ctx_file(ctx, path, content, file_mode)
             df.append(f"COPY {path} /{path}")
             print(f"    + /{path} (first-boot GSF check-in)")
-    if a.block_rootfs:
+    if machinery and a.block_rootfs:
         helper = block_rootfs.build_pivot_helper()
         dest = "system/bin/redroid-rootfs-pivot"
         staged = os.path.join(ctx, dest)
@@ -1202,6 +1172,9 @@ def _build_image(a, p, propmap, base, ctx):
         shutil.copyfile(helper, staged)
         os.chmod(staged, 0o755)
         df.append(f"COPY {dest} /{dest}")
+        df.append('LABEL io.redro.block-rootfs="true"')
+        print("    + /system/bin/redroid-rootfs-pivot (static ext4 root switch)")
+    if profile and a.block_rootfs:
         rc_asset = os.path.join(ASSETS_DIR, "blockroot/zz_redroid_blockroot.rc")
         rc_dest = "system/etc/init/zz_redroid_blockroot.rc"
         if not os.path.isfile(rc_asset):
@@ -1211,19 +1184,81 @@ def _build_image(a, p, propmap, base, ctx):
         shutil.copyfile(rc_asset, rc_staged)
         os.chmod(rc_staged, 0o644)
         df.append(f"COPY {rc_dest} /{rc_dest}")
-        df.append('LABEL io.redro.block-rootfs="true"')
-        print("    + /system/bin/redroid-rootfs-pivot (static ext4 root switch)")
         print(f"    + /{rc_dest} (ext4 framebuffer permissions)")
+    if mode == "profile":
+        return boot
+    if mode == "base":
+        df.append(f'LABEL {BASE_LABEL}="{api}"')
     with open(os.path.join(ctx, "Dockerfile"), "w") as target:
         target.write("\n".join(df) + "\n")
-    tag = a.tag or f"redroid-id:{p['id']}"
+    tag = a.tag or (f"redroid-id:{p['id']}" if profile else f"redro-base:{api}")
     if subprocess.run(["docker","build","-t",tag,ctx],text=True).returncode: sys.exit("build failed")
-    # report residual non-identity leaks the image build CANNOT fix (HAL/display)
     print(f"[+] image : {tag}")
-    if not (a.hal_rename and a.disp_rename):
+    if mode == "base":
+        print(f"[i] base image: launch any SDK {api} profile from it with `run --image {tag}`.")
+    elif not (a.hal_rename and a.disp_rename):
+        # report residual non-identity leaks the image build CANNOT fix (HAL/display)
         print(f"[i] residual redroid refs remain -> add --hal-rename (ro.hardware) and --disp-rename (ro.boot.redroid_*) for 0 getprop leaks.")
     else:
         print("[i] full-spoof build: identity + abi + HAL rename + display rename.")
+
+# The machinery of every layer; profiles choose their layers at launch.
+BASE_LAYERS = ("abi_decouple", "uname_spoof", "hal_rename", "disp_rename", "gl_spoof", "sensors",
+               "health", "gnss", "nfc", "vibrator", "audio", "widevine", "fingerprint",
+               "camera_spoof", "block_rootfs")
+PROFILE_LAYERS = tuple(layer for layer in BASE_LAYERS if layer != "disp_rename") + (
+    "abi_spoof", "gms_checkin", "lights")
+
+
+def cmd_base(a):
+    """One image for every profile of an SDK: the patched framework and libraries, no profile."""
+    if a.base is None:
+        release = REDROID_RELEASES.get(str(a.sdk))
+        if release is None:
+            sys.exit(f"No default redroid image for SDK {a.sdk}. Use --base with an SDK {a.sdk} image.")
+        a.base = f"redroid/redroid:{release}-latest"
+    for layer in BASE_LAYERS:
+        setattr(a, layer, True)
+    a.abi_spoof = a.no_arch_spoof = a.lights = a.gms_checkin = False
+    print(f"[*] base    : {a.base}")
+    propmap = extract(a.base)
+    if not propmap: sys.exit("no build.prop extracted from base")
+    base = base_atoms(propmap)
+    if base["sdk"] and base["sdk"] != str(a.sdk):
+        sys.exit(f"{a.base} is SDK {base['sdk']}, not {a.sdk}")
+    with tempfile.TemporaryDirectory(prefix="redroid-base-") as ctx:
+        _build_image(a, None, propmap, base, ctx, mode="base")
+
+
+def overlay_tar(ctx):
+    """The staged files as a root-owned tar. Directories are left out, so existing
+    directories keep their ownership and modes."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        for root, _dirs, files in os.walk(ctx):
+            for name in sorted(files):
+                path = os.path.join(root, name)
+                info = tar.gettarinfo(path, arcname=os.path.relpath(path, ctx))
+                info.uid = info.gid = 0
+                info.uname = info.gname = "root"
+                with open(path, "rb") as source:
+                    tar.addfile(info, source)
+    return buffer.getvalue()
+
+
+def apply_profile(a, p, cid, image):
+    """Write the profile's files into the created, not yet started, container."""
+    a.base = image
+    propmap = extract(image, cid)
+    if not propmap: sys.exit(f"no build.prop found in {image}")
+    with tempfile.TemporaryDirectory(prefix="redroid-profile-") as ctx:
+        _build_image(a, p, propmap, base_atoms(propmap), ctx, mode="profile", cid=cid)
+        overlay = overlay_tar(ctx)
+    r = subprocess.run(["docker", "cp", "-", f"{cid}:/"], input=overlay, capture_output=True)
+    if r.returncode:
+        sys.exit(f"profile copy failed: {r.stderr.decode(errors='replace').strip()}")
+    print(f"[*] profile : {len(overlay) // 1024} KiB copied into {cid[:12]}")
+
 
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
@@ -1232,20 +1267,37 @@ def cmd_run(a):
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
     image_info = {}
-    if a.block_rootfs or not a.disp_rename:
-        try:
-            image_info = block_rootfs.inspect_image(image)
-        except RuntimeError as e:
-            if a.block_rootfs:
-                sys.exit(str(e))
-            # Keep Docker's normal auto-pull behavior for images absent locally.
+    try:
+        image_info = block_rootfs.inspect_image(image)
+    except RuntimeError as e:
+        if a.block_rootfs:
+            sys.exit(str(e))
+        # Keep Docker's normal auto-pull behavior for images absent locally.
     config = image_info.get("Config") or {}
     labels = config.get("Labels") or {}
+    base_sdk = labels.get(BASE_LABEL)
+    entrypoint = config.get("Entrypoint")
+    if base_sdk:
+        if base_sdk != str(p["sdk"]) and not a.force:
+            sys.exit(f"COHERENCE ABORT: {image} is an SDK {base_sdk} base, the profile is SDK {p['sdk']} "
+                     f"(--force to override).")
+        entrypoint = list(entrypoint or ["/init", "qemu=1", "androidboot.hardware=redroid"])
+        if a.hal_rename:
+            # ro.boot.hardware is read-only once set, so replace the image's value.
+            hw = p.get("board") or p["device"]
+            entrypoint = [f"androidboot.hardware={hw}" if arg.startswith("androidboot.hardware=") else arg
+                          for arg in entrypoint]
+    else:
+        ignored = [layer for layer in PROFILE_LAYERS if getattr(a, layer, False) and layer != "block_rootfs"]
+        if ignored:
+            print(f"[!] {image} is not a redro base image; its layers are fixed at build time. "
+                  f"Ignored: {', '.join('--' + layer.replace('_', '-') for layer in ignored)}")
     rootfs_volume = None
+    if a.block_rootfs and base_sdk:
+        sys.exit("--block-rootfs with a base image is not supported yet: the shared ext4 root lacks the profile")
     if a.block_rootfs:
         if labels.get("io.redro.block-rootfs") != "true":
             sys.exit(f"{image} was not built with --block-rootfs")
-        entrypoint = config.get("Entrypoint")
         if not entrypoint or not entrypoint[0].startswith("/"):
             sys.exit(f"{image} needs an absolute entrypoint for --block-rootfs")
         try:
@@ -1274,25 +1326,74 @@ def cmd_run(a):
             f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal",
             f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
     args.append(f"androidboot.{d}_fps={p.get('render_fps') or DEFAULT_RENDER_FPS}")
-    cmd = ["docker","run","-itd","--privileged","--name",name]
+    # A base image's container gets its profile files before it first starts.
+    cmd = ["docker", "create", "-it"] if base_sdk else ["docker", "run", "-itd"]
+    cmd += ["--privileged", "--name", name]
     if a.network: cmd += ["--network", a.network]
     if a.block_rootfs:
         cmd += ["--entrypoint", "/system/bin/redroid-rootfs-pivot",
                 "-v", f"{rootfs_volume}:/redroid-rootfs"]
+    elif base_sdk:
+        cmd += ["--entrypoint", entrypoint[0]]
     cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image]
     if a.block_rootfs:
         cmd += ["/redroid-rootfs"] + entrypoint + args
+    elif base_sdk:
+        cmd += entrypoint[1:] + args
     else:
         cmd += args
     print("[*]", " ".join(cmd))
     r = subprocess.run(cmd, text=True, capture_output=True)
     if r.returncode:
         sys.exit(r.stderr.strip() or r.stdout.strip() or "docker run failed")
+    if base_sdk:
+        cid = r.stdout.strip()
+        try:
+            apply_profile(a, p, cid, image)
+        except BaseException:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+            raise
+        r = subprocess.run(["docker", "start", cid], text=True, capture_output=True)
+        if r.returncode:
+            sys.exit(r.stderr.strip() or "docker start failed")
+        print(cid)
+        return
     print(r.stdout.strip())
+
+def add_layer_flags(s, image_flags=True):
+    """Profile layers: baked in by `build`, applied at launch by `run` on a base image."""
+    s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
+    s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
+    s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
+    s.add_argument("--abi-decouple", action="store_true", help="show arm64-only Build ABI arrays in apps while preserving the package-manager ABI")
+    s.add_argument("--uname-spoof", action="store_true", help="report aarch64 from app-process uname() and Java os.arch")
+    s.add_argument("--gl-spoof", action="store_true", help="patch Vulkan GPU identity and report the profile's GLES version")
+    s.add_argument("--sensors", action="store_true", help="inject profile-specific sensors with chip metadata and varying samples")
+    s.add_argument("--health", action="store_true", help="simulate a battery (profile mAh) that drains and charges, read by the base health HAL")
+    s.add_argument("--gnss", action="store_true", help="report a GPS feature (presence only, no GNSS HAL)")
+    s.add_argument("--nfc", action="store_true", help="report NFC and host card emulation features (presence only, no NFC HAL)")
+    s.add_argument("--lights", action="store_true", help="no effect; kept so existing commands still parse")
+    s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
+    s.add_argument("--audio", action="store_true", help="declare phone speaker and earpiece output ports")
+    s.add_argument("--widevine", action="store_true",
+                           help="answer Widevine MediaDrm identity queries (deviceUniqueId) without a DRM HAL")
+    s.add_argument("--fingerprint", action="store_true",
+                           help="report a fingerprint sensor feature (presence only, no biometric HAL)")
+    s.add_argument("--camera-spoof", action="store_true",
+                           help="declare camera features and use profile IDs if Camera2 reports none")
+    s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
+    if image_flags:
+        s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
+        s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")
 
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("base", help="build the profile-independent image that `run` applies any profile to")
+    s.add_argument("--sdk", default="34", help="Android SDK of the base (default 34)")
+    s.add_argument("--base", help="redroid image to start from (defaults to redroid for --sdk)")
+    s.add_argument("--tag")
+    s.set_defaults(fn=cmd_base)
     for n, fn in (("list",cmd_list),("preview",cmd_preview),("build",cmd_build),("run",cmd_run)):
         s = sub.add_parser(n)
         s.add_argument("--from", dest="from", help="mobile_fingerprints.json pool")
@@ -1303,34 +1404,15 @@ def main():
         if n == "build":
             s.add_argument("--base", help="base Docker image (defaults to redroid for the profile's SDK)")
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
-            s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
-            s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
-            s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
-            s.add_argument("--abi-decouple", action="store_true", help="show arm64-only Build ABI arrays in apps while preserving the package-manager ABI")
-            s.add_argument("--uname-spoof", action="store_true", help="report aarch64 from app-process uname() and Java os.arch")
-            s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
-            s.add_argument("--gl-spoof", action="store_true", help="patch Vulkan GPU identity and report the profile's GLES version")
-            s.add_argument("--sensors", action="store_true", help="inject profile-specific sensors with chip metadata and varying samples")
-            s.add_argument("--health", action="store_true", help="simulate a battery (profile mAh) that drains and charges, read by the base health HAL")
-            s.add_argument("--gnss", action="store_true", help="report a GPS feature (presence only, no GNSS HAL)")
-            s.add_argument("--nfc", action="store_true", help="report NFC and host card emulation features (presence only, no NFC HAL)")
-            s.add_argument("--lights", action="store_true", help="no effect; kept so existing commands still parse")
-            s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
-            s.add_argument("--audio", action="store_true", help="declare phone speaker and earpiece output ports")
-            s.add_argument("--widevine", action="store_true",
-                           help="answer Widevine MediaDrm identity queries (deviceUniqueId) without a DRM HAL")
-            s.add_argument("--fingerprint", action="store_true",
-                           help="report a fingerprint sensor feature (presence only, no biometric HAL)")
-            s.add_argument("--camera-spoof", action="store_true",
-                           help="declare camera features and use profile IDs if Camera2 reports none")
-            s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")
-            s.add_argument("--gms-checkin", action="store_true", help="retry GSF check-in on first boot (requires GMS in the base image)")
+            add_layer_flags(s)
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
             s.add_argument("--block-rootfs", action="store_true", help="use the ext4 root prepared for an image built with --block-rootfs")
             s.add_argument("--disp-rename", action="store_true",
                            help="pass androidboot.display_* for older renamed images without a build label")
+            s.add_argument("--force", action="store_true", help="launch a profile whose SDK differs from the base image's")
+            add_layer_flags(s, image_flags=False)
         s.set_defaults(fn=fn)
     a = ap.parse_args(); a.fn(a)
 

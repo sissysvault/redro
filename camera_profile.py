@@ -2,6 +2,8 @@
 
 import re
 
+from runtime_profile import field
+
 
 CAMERA_MANAGER = "Landroid/hardware/camera2/CameraManager;"
 DEFAULT_CAMERA_IDS = ("0", "1")
@@ -12,7 +14,8 @@ def camera_ids_for_profile(profile):
     return tuple(profile.get("camera_ids") or DEFAULT_CAMERA_IDS)
 
 
-def patch_camera_manager_smali(path, camera_ids):
+def patch_camera_manager_smali(path):
+    """Fill an empty app-side list with the IDs zygote loaded (runtime_profile)."""
     text = path.read_text()
     if "redroOriginal_getCameraIdList()" in text:
         raise RuntimeError("Camera ID reporting is already patched. Use an unpatched base image.")
@@ -28,14 +31,6 @@ def patch_camera_manager_smali(path, camera_ids):
     )
     if count != 1:
         raise RuntimeError("Expected one public CameraManager.getCameraIdList()")
-    fill = []
-    for index, camera_id in enumerate(camera_ids):
-        fill.extend((
-            f'    const-string v1, "{camera_id}"',
-            f"    const/16 v2, {index}",
-            "    aput-object v1, v0, v2",
-        ))
-    fill_smali = "\n".join(fill)
     wrapper = f"""
 {match[1]}getCameraIdList()[Ljava/lang/String;
     .locals 3
@@ -52,9 +47,13 @@ def patch_camera_manager_smali(path, camera_ids):
     invoke-static {{v1}}, Landroid/os/UserHandle;->isApp(I)Z
     move-result v1
     if-eqz v1, :result
-    const/16 v1, {len(camera_ids)}
-    new-array v0, v1, [Ljava/lang/String;
-{fill_smali}
+    sget-object v1, {field("redroCameraIds")}
+    if-eqz v1, :result
+    array-length v2, v1
+    if-eqz v2, :result
+    invoke-virtual {{v1}}, [Ljava/lang/String;->clone()Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, [Ljava/lang/String;
     :result
     return-object v0
 .end method

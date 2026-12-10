@@ -22,6 +22,7 @@ from memory_profile import patch_memory_smali, ram_mib
 import sensor_metadata
 from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs
 import health_profile
+import runtime_profile
 
 
 CATALOG = Path(redro.HERE, "mobile_fingerprints.json")
@@ -43,11 +44,11 @@ class ProfileCatalogTest(unittest.TestCase):
 
     def test_android_11_framework_methods_retain_the_test_api_flag(self):
         methods = (
-            (["getCameraIdList()[Ljava/lang/String;"], lambda path: patch_camera_manager_smali(path, ("0", "1"))),
+            (["getCameraIdList()[Ljava/lang/String;"], lambda path: patch_camera_manager_smali(path)),
             ([f"{name}(){result}" for name, result in DISPLAY_METHODS.items()],
-             lambda path: patch_display_smali(path, 60, [60], api=30)),
+             lambda path: patch_display_smali(path, api=30)),
             (["getMemoryInfo(Landroid/app/ActivityManager$MemoryInfo;)V"],
-             lambda path: patch_memory_smali(path, 2048, api=30)),
+             lambda path: patch_memory_smali(path, api=30)),
         )
         with tempfile.TemporaryDirectory() as temp:
             method_file = Path(temp, "Class.smali")
@@ -104,6 +105,18 @@ class ProfileCatalogTest(unittest.TestCase):
 
                 def docker_build(args, **_kwargs):
                     if args[1] == "build":
+                        # The profile's values reach the framework through the hidden properties.
+                        rc = Path(args[-1], runtime_profile.RC)
+                        self.assertEqual(rc.stat().st_mode & 0o777, 0o600)
+                        values = dict(line.split()[1:] for line in rc.read_text().splitlines()[1:])
+                        rate = profile.get("refresh_hz") or redro.DEFAULT_REFRESH_HZ
+                        self.assertEqual(values[runtime_profile.REFRESH_BITS], str(runtime_profile.float_bits(rate)))
+                        self.assertEqual(values[runtime_profile.CAMERA_IDS],
+                                         ",".join(profile.get("camera_ids") or ["0", "1"]))
+                        self.assertEqual(values.get(runtime_profile.MEMORY_BYTES),
+                                         None if ram_mib(profile) is None else str(ram_mib(profile) * 1024 ** 2))
+                        contexts = Path(args[-1], redro.PROPERTY_CONTEXTS).read_text()
+                        self.assertIn(f"{runtime_profile.PREFIX} {redro.SYSTEM_ONLY_CONTEXT}", contexts)
                         dockerfile = Path(args[-1], "Dockerfile").read_text().splitlines()
                         self.assertIn(f'LABEL {redro.DISPLAY_PREFIX_LABEL}="display"', dockerfile)
                         build_prop = Path(args[-1], "system/build.prop").read_text()
@@ -120,7 +133,9 @@ class ProfileCatalogTest(unittest.TestCase):
                 with (
                     patch("sys.argv", build),
                     patch.object(redro, "extract", return_value=props) as extract,
-                    patch.object(redro, "cp_bytes", return_value=(vendor_file, 0o644)),
+                    patch.object(redro, "cp_bytes", side_effect=lambda _cid, path: (
+                        b"ctl.start u:object_r:ctl_start_prop:s0\n" if path == redro.PROPERTY_CONTEXTS
+                        else vendor_file, 0o644)),
                     patch.object(redro.abi_framework, "patch_framework_jar") as framework,
                     patch.object(redro.subprocess, "run", side_effect=docker_build),
                     contextlib.redirect_stdout(io.StringIO()),
@@ -132,12 +147,11 @@ class ProfileCatalogTest(unittest.TestCase):
                 self.assertEqual(framework.call_args.kwargs, {
                     "api": int(sdk),
                     "architecture": False,
-                    "refresh_hz": profile.get("refresh_hz"),
-                    "supported_refresh_hz": profile.get("supported_refresh_hz"),
-                    "camera_ids": tuple(profile.get("camera_ids") or ["0", "1"]),
-                    "ram_mib": ram_mib(profile),
+                    "display": True,
+                    "camera": True,
+                    "memory": ram_mib(profile) is not None,
+                    "widevine": False,
                     "system_server_root_group": False,
-                    "widevine_profile": None,
                 })
 
                 launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG)]
@@ -200,12 +214,14 @@ class ProfileCatalogTest(unittest.TestCase):
             for sdk in (27, 30, 32, 33, 34, 35):
                 with self.subTest(sdk=sdk):
                     display.write_text(original)
-                    patch_display_smali(display, 120, [60, 120], api=sdk)
+                    patch_display_smali(display, api=sdk)
                     patched = display.read_text()
                     # The base mode's vsync is the render rate; reported modes use their own rate.
                     self.assertNotIn("->getVsyncRate()F", patched)
                     # The presentation deadline follows the reported rate, not the render rate.
-                    self.assertIn(f"const-wide v0, {round(1e9 / 120) - 1_000_000}L", patched)
+                    self.assertIn("sget-wide v0, Landroid/os/Build;->redroDeadlineNs:J", patched)
+                    self.assertEqual(runtime_profile.properties(refresh_hz=120)[runtime_profile.DEADLINE_NS],
+                                     str(round(1e9 / 120) - 1_000_000))
                     if sdk >= 35:
                         self.assertIn("move v5, v4", patched)
                         self.assertIn("->isSynthetic()Z", patched)
@@ -240,10 +256,11 @@ class ProfileCatalogTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             display = Path(temp, "Display.smali")
             display.write_text(original)
-            patch_display_smali(display, 59.94, [59.94, 60])
+            patch_display_smali(display)
             patched = display.read_text()
-        self.assertIn("const v0, 0x426fc28f", patched)
-        self.assertIn("0x426fc28f\n        0x42700000", patched)
+        props = runtime_profile.properties(refresh_hz=59.94, supported_refresh_hz=[59.94, 60])
+        self.assertEqual(props[runtime_profile.REFRESH_BITS], str(0x426fc28f))
+        self.assertEqual(props[runtime_profile.REFRESH_RATES], f"{0x426fc28f},{0x42700000}")
         self.assertEqual(patched.count("->intBitsToFloat(I)F"), 3)
 
     def test_framework_tool_accepts_configured_executable_jar(self):
@@ -259,6 +276,9 @@ class ProfileCatalogTest(unittest.TestCase):
 
     def test_framework_rebuild_preserves_dex_header_and_class_inventory(self):
         descriptor = "Landroid/hardware/camera2/CameraManager;"
+        # A camera hook also adds the profile loader to Build and ZygoteInit.
+        loader = {"Landroid/os/Build;": "android/os/Build.smali",
+                  "Lcom/android/internal/os/ZygoteInit;": "com/android/internal/os/ZygoteInit.smali"}
         cases = (
             (30, b"039", 29, b"039", descriptor, None),
             (35, b"040", 34, b"040", descriptor, None),
@@ -272,12 +292,13 @@ class ProfileCatalogTest(unittest.TestCase):
             def run(args):
                 output = ""
                 if args[:3] == ["baksmali", "list", "classes"]:
-                    output = rebuilt if args[-1].endswith(".patched.dex") else descriptor
+                    output = "\n".join([rebuilt if args[-1].endswith(".patched.dex") else descriptor, *loader])
                 elif args[:2] == ["baksmali", "disassemble"]:
                     self.assertEqual(args[2:4], ["-a", str(sdk)])
-                    target = Path(args[-1], "android/hardware/camera2/CameraManager.smali")
-                    target.parent.mkdir(parents=True)
-                    target.touch()
+                    for name in ("android/hardware/camera2/CameraManager.smali", *loader.values()):
+                        target = Path(args[-1], name)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.touch()
                 else:
                     self.assertEqual(args[:5], ["smali", "assemble", "-a", str(writer), "-o"])
                     Path(args[5]).write_bytes(output_dex)
@@ -288,18 +309,20 @@ class ProfileCatalogTest(unittest.TestCase):
                 tempfile.TemporaryDirectory() as directory,
                 patch.object(redro.abi_framework, "_run", side_effect=run),
                 patch.object(redro.abi_framework, "patch_camera_manager_smali"),
+                patch.object(redro.abi_framework.runtime_profile, "patch_build_smali"),
+                patch.object(redro.abi_framework.runtime_profile, "patch_zygote_init_smali"),
             ):
                 jar = Path(directory, "framework.jar")
                 with zipfile.ZipFile(jar, "w") as archive:
                     archive.writestr("classes.dex", original)
                 if error is None:
                     redro.abi_framework.patch_framework_jar(jar, api=sdk, architecture=False,
-                                                            camera_ids=("0", "1"))
+                                                            camera=True)
                     expected = output_dex
                 else:
                     with self.assertRaisesRegex(RuntimeError, error):
                         redro.abi_framework.patch_framework_jar(jar, api=sdk, architecture=False,
-                                                                camera_ids=("0", "1"))
+                                                                camera=True)
                     expected = original
                 with zipfile.ZipFile(jar) as archive:
                     self.assertEqual(archive.read("classes.dex"), expected)
@@ -767,12 +790,13 @@ esac
             patch.object(redro, "load_pool", return_value=[profile]),
             patch.object(redro, "extract", return_value=props),
             patch.object(redro, "cp_bytes", return_value=(b"framework", 0o644)),
-            patch.object(redro.abi_framework, "patch_framework_jar") as framework,
+            patch.object(redro.abi_framework, "patch_framework_jar"),
+            patch.object(redro.runtime_profile, "properties", wraps=runtime_profile.properties) as props,
             patch.object(redro.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "test-id", "")),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             redro.main()
-        self.assertEqual(framework.call_args.kwargs["refresh_hz"], redro.DEFAULT_REFRESH_HZ)
+        self.assertEqual(props.call_args.kwargs["refresh_hz"], redro.DEFAULT_REFRESH_HZ)
         with (
             patch("sys.argv", ["redroid_identity.py", "run", profile["id"], "--name", "fps-test"]),
             patch.object(redro, "load_pool", return_value=[profile]),

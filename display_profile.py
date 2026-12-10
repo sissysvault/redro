@@ -1,7 +1,8 @@
 """Report a profile's refresh rate through app-facing Display APIs."""
 
 import re
-import struct
+
+from runtime_profile import field, float_bits as refresh_rate_bits  # noqa: F401 (re-exported)
 
 
 DISPLAY = "Landroid/view/Display;"
@@ -16,11 +17,9 @@ METHODS = {
 }
 
 
-def refresh_rate_bits(rate):
-    return int.from_bytes(struct.pack(">f", rate), "big")
 
-
-def patch_display_smali(path, refresh_hz, supported_refresh_hz=None, *, api=33):
+def patch_display_smali(path, *, api=33):
+    """Report the profile rate that zygote loaded (runtime_profile); 0 keeps the real display."""
     text = path.read_text()
     if "redroProfileRefreshRate()I" in text:
         raise RuntimeError("Display refresh reporting is already patched. Use an unpatched base image.")
@@ -37,17 +36,12 @@ def patch_display_smali(path, refresh_hz, supported_refresh_hz=None, *, api=33):
         text, count = original.subn(f".method private redroOriginal_{name}(){result}", text)
         if count != 1:
             raise RuntimeError(f"Expected exactly one public Display.{name}() in framework.jar")
-    rates = supported_refresh_hz if supported_refresh_hz is not None else [refresh_hz]
-    wrappers = _wrappers(refresh_hz, rates, declarations, api)
+    wrappers = _wrappers(declarations, api)
     path.write_text(text.rstrip() + "\n\n" + wrappers.strip() + "\n")
 
 
-def _wrappers(refresh_hz, rates, declarations, api):
-    # DEX array payloads store the float representation as raw 32-bit words.
-    active_rate = refresh_rate_bits(refresh_hz)
-    rate_words = "\n".join(f"        0x{refresh_rate_bits(rate):08x}" for rate in rates)
+def _wrappers(declarations, api):
     constructor = f"    invoke-direct {{v0, v1, v2, v3, v4}}, {MODE}-><init>(IIIF)V"
-    deadline = round(1e9 / refresh_hz) - 1_000_000    # one frame, less SurfaceFlinger's usual 1 ms
     if api >= 35:
         # The platform models vsync separately from refresh rate; the base mode's vsync is
         # the render rate, so report the mode's own rate as on a phone without frame skipping.
@@ -82,7 +76,7 @@ def _wrappers(refresh_hz, rates, declarations, api):
     move-result v0
     if-eqz v0, :original
 
-    const v0, 0x{active_rate:08x}
+    sget v0, {field("redroRefreshBits")}
     return v0
 
     :original
@@ -120,15 +114,11 @@ def _wrappers(refresh_hz, rates, declarations, api):
 
 .method private static redroProfileRefreshRates()[F
     .locals 1
-    const/16 v0, {len(rates)}
-    new-array v0, v0, [F
-    fill-array-data v0, :rates
+    sget-object v0, {field("redroRefreshRates")}
+    invoke-virtual {{v0}}, [F->clone()Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, [F
     return-object v0
-
-    :rates
-    .array-data 4
-{rate_words}
-    .end array-data
 .end method
 
 {declarations["getMode"]}getMode(){MODE}
@@ -212,7 +202,7 @@ def _wrappers(refresh_hz, rates, declarations, api):
     invoke-direct {{p0}}, {DISPLAY}->redroProfileRefreshRate()I
     move-result v0
     if-eqz v0, :original
-    const-wide v0, {deadline}L
+    sget-wide v0, {field("redroDeadlineNs")}
     return-wide v0
     :original
     invoke-direct {{p0}}, {DISPLAY}->redroOriginal_getPresentationDeadlineNanos()J

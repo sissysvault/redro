@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 
+from runtime_profile import field
+
 
 ACTIVITY_MANAGER = "Landroid/app/ActivityManager;"
 MEMORY_INFO = "Landroid/app/ActivityManager$MemoryInfo;"
@@ -27,7 +29,8 @@ def ram_mib(profile):
     return None
 
 
-def patch_memory_smali(path, capacity_mib, api):
+def patch_memory_smali(path, api):
+    """Report the RAM that zygote loaded (runtime_profile); 0 keeps the real values."""
     text = path.read_text()
     if _ORIGINAL in text:
         raise RuntimeError("Memory reporting is already patched. Use an unpatched base image.")
@@ -53,7 +56,10 @@ def patch_memory_smali(path, capacity_mib, api):
     move-result v0
     if-eqz v0, :done
 
-    const-wide v1, {capacity_mib * 1024 ** 2}L
+    sget-wide v1, {field("redroMemBytes")}
+    const-wide/16 v3, 0x0
+    cmp-long v0, v1, v3
+    if-eqz v0, :done
     iget-wide v3, p1, {MEMORY_INFO}->totalMem:J
     iput-wide v1, p1, {MEMORY_INFO}->totalMem:J
 {advertised}

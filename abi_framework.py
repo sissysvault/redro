@@ -18,6 +18,7 @@ from camera_profile import CAMERA_MANAGER, patch_camera_manager_smali
 from drm_profile import MEDIA_DRM, patch_media_drm_smali
 from display_profile import DISPLAY, patch_display_smali
 from memory_profile import ACTIVITY_MANAGER, patch_memory_smali
+import runtime_profile
 
 
 BUILD_FIELDS = (
@@ -189,10 +190,19 @@ def patch_zygote_init_smali(path):
     path.write_text(text)
 
 
-def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
-                        supported_refresh_hz=None, camera_ids=None, ram_mib=None,
-                        system_server_root_group=False, widevine_profile=None):
-    """Apply the requested app-facing profile changes in one framework rebuild."""
+def _chain(*patchers):
+    def apply(path):
+        for patcher in patchers:
+            patcher(path)
+    return apply
+
+
+def patch_framework_jar(jar_path, api=33, *, architecture=True, display=False, camera=False,
+                        memory=False, widevine=False, system_server_root_group=False):
+    """Apply the requested app-facing hooks in one framework rebuild.
+
+    The display, camera, memory and Widevine hooks hold no profile values: zygote
+    loads those at boot (runtime_profile), so one framework serves every profile."""
     jar_path = os.path.abspath(jar_path)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
         root = os.path.abspath(temp)
@@ -202,25 +212,29 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
         patches = {}
         original_classes = {}
         pending = {}
+        loader = display or camera or memory or widevine
+        build = [_patch_build_smali] if architecture else []
+        zygote = [patch_zygote_init_smali] if system_server_root_group else []
+        if loader:
+            build.append(runtime_profile.patch_build_smali)
+            zygote.append(runtime_profile.patch_zygote_init_smali)
         if architecture:
             pending["Landroid/app/ActivityThread;"] = (
                 "android/app/ActivityThread.smali", _patch_activity_thread_smali)
-            pending["Landroid/os/Build;"] = ("android/os/Build.smali", _patch_build_smali)
-        if refresh_hz is not None:
-            pending[DISPLAY] = ("android/view/Display.smali",
-                                partial(patch_display_smali, refresh_hz=refresh_hz,
-                                        supported_refresh_hz=supported_refresh_hz, api=api))
-        if camera_ids:
+        if build:
+            pending["Landroid/os/Build;"] = ("android/os/Build.smali", _chain(*build))
+        if zygote:
+            pending[ZYGOTE_INIT] = ("com/android/internal/os/ZygoteInit.smali", _chain(*zygote))
+        if display:
+            pending[DISPLAY] = ("android/view/Display.smali", partial(patch_display_smali, api=api))
+        if camera:
             pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
-                                       partial(patch_camera_manager_smali, camera_ids=camera_ids))
-        if widevine_profile is not None:
-            pending[MEDIA_DRM] = ("android/media/MediaDrm.smali",
-                                  partial(patch_media_drm_smali, profile=widevine_profile, api=api))
-        if system_server_root_group:
-            pending[ZYGOTE_INIT] = ("com/android/internal/os/ZygoteInit.smali", patch_zygote_init_smali)
-        if ram_mib is not None:
+                                       patch_camera_manager_smali)
+        if widevine:
+            pending[MEDIA_DRM] = ("android/media/MediaDrm.smali", partial(patch_media_drm_smali, api=api))
+        if memory:
             pending[ACTIVITY_MANAGER] = ("android/app/ActivityManager.smali",
-                                         partial(patch_memory_smali, capacity_mib=ram_mib, api=api))
+                                         partial(patch_memory_smali, api=api))
         if pending:
             for name, data in entries.items():
                 if not re.fullmatch(r"classes\d*\.dex", name):
