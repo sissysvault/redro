@@ -32,6 +32,18 @@ PROXY_PREFIX_NEW = b"libarm_compat_core_proxy_"  # 25 bytes -- same length
 RUNNER_OLD = "ndk_translation_program_runner_binfmt_misc"
 RUNNER_NEW = "arm_compat_core_program_runner_binfmt_misc"
 
+# A real ARM device has no ARM-translation binfmt_misc entries. We mask them with
+# an empty tmpfs in the container's own mount namespace, so the app-visible view
+# of /proc/sys/fs/binfmt_misc is empty regardless of what the host registered
+# kernel-globally (the /proc entries are world-readable, so arm64_exe naming the
+# translator is an app tell). Container-local and non-destructive: the in-kernel
+# binfmt registry is untouched, so arm64 app code still executes through it.
+BINFMT_MASK_RC = "system/etc/init/zz_redro_binfmt_mask.rc"
+BINFMT_MASK = ("# Hide ARM-translation binfmt_misc entries (a real ARM device has none);\n"
+               "# container-local tmpfs mask, host-independent, execution untouched.\n"
+               "on property:sys.boot_completed=1\n"
+               "    mount tmpfs tmpfs /proc/sys/fs/binfmt_misc\n")
+
 assert len(PROXY_PREFIX_OLD) == len(PROXY_PREFIX_NEW)
 
 

@@ -734,7 +734,13 @@ def hide_native_bridge(cid, ctx, copied):
         write_ctx_file(ctx, f"system/etc/binfmt_misc/{ename}",
                        nbridge.rewrite_binfmt(edata.decode()), emode)
         copied.append(f"system/etc/binfmt_misc/{ename}")
-    print(f"    + native bridge hidden in maps: {nbridge.NEW_TRANSLATOR} + {proxies} proxies, runner/binfmt renamed")
+    # Mask the binfmt_misc view so apps never see arm64_exe/arm*_dyn (a real ARM
+    # device has none). Host-independent: the host's kernel-global registration
+    # can't be neutralized from inside non-destructively, so we hide the view.
+    write_ctx_file(ctx, nbridge.BINFMT_MASK_RC, nbridge.BINFMT_MASK, 0o600)
+    copied.append(nbridge.BINFMT_MASK_RC)
+    print(f"    + native bridge hidden in maps: {nbridge.NEW_TRANSLATOR} + {proxies} proxies, "
+          f"runner renamed, binfmt_misc view masked (empty)")
     return nbridge.NEW_TRANSLATOR
 
 def health_service(cid):
@@ -1419,6 +1425,13 @@ def audit_surfaces(c, p, seed, app, probe=None):
 
     sensors = _guest(c, "dumpsys", "sensorservice")
     check("sensor service free of emulator tells", not _tells(sensors), ",".join(_tells(sensors)))
+
+    # A real ARM device has no ARM-translation binfmt_misc entries; the masked
+    # view must show none (and none naming the translator), host-independently.
+    binfmt = _guest(c, "ls", "/proc/sys/fs/binfmt_misc/", app_uid=True)
+    arm_entries = [e for e in binfmt.split() if e in ("arm64_exe", "arm64_dyn", "arm_exe", "arm_dyn")]
+    check("binfmt_misc view free of ARM-translation entries", not arm_entries and not _tells(binfmt),
+          ",".join(arm_entries + _tells(binfmt)))
 
     aid = _guest(c, "settings", "get", "secure", "android_id").strip()
     if seed:
