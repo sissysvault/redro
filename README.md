@@ -17,8 +17,9 @@ Use it to:
 - run containers that report a consistent, believable profile instead of redroid's
   generic defaults.
 
-Everything is built into the image / init layer, so the profile is deterministic and
-coherent across reboots — no runtime pieces to keep in sync, nothing to drift.
+A profile is either built into its own image or applied at launch to one shared
+base image. Either way it is deterministic and coherent across reboots: its files
+are written before Android first starts, and nothing changes them afterwards.
 
 ## Built for testing
 
@@ -59,6 +60,34 @@ python3 redroid_identity.py build pixel7_a13 --tag redroid-id:p7-ext4 --block-ro
 python3 redroid_identity.py run pixel7_a13 --image redroid-id:p7-ext4 \
     --name pixel7-ext4 --port 5799 --block-rootfs
 ```
+
+### One image for every profile
+
+`base` builds one Android 14 image that holds only the machinery of every layer:
+the patched framework, the renamed MediaDrm natives, the uname libc copies, the
+`/proc/meminfo` server, the display rename and the native bridge setup. `run`
+then writes a profile's files into each new container before it first starts:
+build properties, `/proc` reports, GL libraries, the sensors HAL and the init
+files. Choose layers at launch with the same options `build` takes.
+
+```sh
+python3 redroid_identity.py base --tag redro-base:34        # once
+python3 redroid_identity.py run --from mobile_fingerprints_a14.json samsung_galaxy_s24_ultra \
+    --image redro-base:34 --name s24u --port 5801 \
+    --abi-decouple --uname-spoof --hal-rename --gl-spoof --sensors --health --gnss --nfc \
+    --vibrator --audio --widevine --fingerprint --camera-spoof
+```
+
+`mobile_fingerprints_a14.json` lists every catalog device as Android 14 (SDK 34),
+so the one base serves all 154 profiles. `android14_catalog.py` generates it from
+`mobile_fingerprints.json`; devices that did not ship Android 14 get synthetic
+Android 14 build IDs, incrementals and patch levels in their brand's format.
+
+The framework's display, camera, memory and Widevine hooks read the profile's
+values from properties that only root can read. Zygote copies them into hidden
+fields before it forks apps, so apps receive the values but cannot list the
+properties. With `--block-rootfs`, each container receives its own sparse copy
+of the base's ext4 root with the profile written in.
 
 Selection: profile `id`, model name, or `--random` for a fresh device every time.
 From a `--from` pool also by list index. Each instance gets its own generated
@@ -411,8 +440,15 @@ same x86 container and avoiding special hardware:
 
 ## Future roadmap
 
-- [ ] **Efficiency and build speed** — reduce the time and disk space each
-  profile build takes.
+- [x] **Efficiency and build speed** — one `base` image per SDK replaces an
+  image per profile, and `run` applies the profile at launch. On the VPS the
+  Android 14 base built once in 5 min 55 s; each profile then launched in
+  14 s, where a full profile build took 7.5–8 min, and wrote about 64 MB to
+  its container instead of a 110 MB image layer. From that one base, the
+  Galaxy S24 Ultra and the Redmi 9A (with `--block-rootfs`) booted with every
+  layer, and the probe app matched each profile: display modes, camera IDs,
+  memory, GLES, sensors, battery and Widevine. App UIDs saw none of the
+  hidden profile properties.
 
 These layers currently report realistic, profile-consistent values for
 identity checks. They are not calibrated against measurements from physical

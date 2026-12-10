@@ -20,6 +20,7 @@ Subcommands:
   list   [--from FILE] [--sdk N]
   preview <sel> [--from FILE]
   build   <sel> [--from FILE] [--base IMG] [--tag T] [--force]
+  base    [--sdk N] [--base IMG] [--tag T]      one image; profiles are applied by run
   run     <sel> [--from FILE] [--image IMG] [--port P] [--name N] [--network NET]
 """
 import argparse, json, os, re, subprocess, sys, random, tempfile, datetime, io, tarfile, struct, shutil
