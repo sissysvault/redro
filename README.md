@@ -362,20 +362,25 @@ same x86 container and avoiding special hardware:
   is the seed-derived value. Boot-verified on the VPS: two instances with the
   same seed (fresh data each) reported the identical `ro.serialno` and
   `ANDROID_ID` equal to the derived values, and a different seed differed on
-  both. GAID and App Set ID are provided exclusively by Google Play Services and
-  the Firebase installation ID is minted inside each app's own SDK, so a non-GMS
-  AOSP guest exposes no OS surface to write them to — they are derived from the
-  seed (so the single-seed contract already covers them) but cannot be enforced
-  without GMS, which is out of scope. MAC likewise applies only once a network
-  profile assigns interfaces, and modern Android hides interface MACs from apps.
+  both. The **Advertising ID (GAID)** is served without GMS by a tiny stub
+  `com.google.android.gms` system app (`benchmarks/gms_stub`, shipped in the base
+  as `/system/app/RedroGmsAdId`) that implements the `IAdvertisingIdService`
+  contract `AdvertisingIdClient` binds, returning a GAID derived from
+  `ro.serialno` — so it is seed-deterministic too. Boot-verified: an app reading
+  the ad id through the normal bind path gets the seed-derived UUID (two seeds
+  differ). App Set ID is callback-based and the Firebase installation ID is
+  minted inside each app's own SDK, so both remain derivation-only; MAC applies
+  only once a network profile assigns interfaces (and modern Android hides
+  interface MACs from apps).
 - [x] **Determinism / anti-tell audit gate** — `audit <profile> --name C --seed S
   [--probe app.apk]` (re)launches the probe and dumps every app-visible surface
-  (getprop, `/proc/cpuinfo`, an app's `/proc/<pid>/maps`, `uname`, the HAL list
-  via `lshal`, GL strings, sensor count, Widevine props, `ro.serialno`,
-  `ANDROID_ID`). It asserts the seed-derived serial, `ANDROID_ID` and Widevine
-  `deviceUniqueId` match expected, the `profile_probe` coherence invariants hold,
-  and no container/emulator token leaks — exiting non-zero on any failure.
-  Verified on the VPS: 16/16 checks pass on a seeded Galaxy S23 FE instance.
+  (getprop, `/proc/cpuinfo`, `/proc/version`, an app's `/proc/<pid>/maps`,
+  `uname`, the HAL list via `lshal`, `dumpsys sensorservice`, GL strings, sensor
+  count, Widevine props, `ro.serialno`, `ANDROID_ID`, Advertising ID). It asserts
+  the seed-derived serial, `ANDROID_ID`, Widevine `deviceUniqueId` and GAID match
+  expected, the `profile_probe` coherence invariants hold, and no container/
+  emulator token leaks — exiting non-zero on any failure.
+  Verified on the VPS: 21/21 checks pass on a seeded Galaxy S23 FE instance.
 - [x] **Native bridge mappings** — the base build stages a neutrally-named copy
   of the translator (`libarm_compat_core.so`) plus renamed proxies and points
   the zygote's `-XX:NativeBridge` flag at it, so an ARM app's `/proc/self/maps`
