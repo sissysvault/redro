@@ -22,12 +22,36 @@ BASE_IMAGE = {"Id": "sha256:" + "ab" * 32,
                          "Entrypoint": ["/init", "qemu=1", "androidboot.hardware=redroid"]}}
 
 
+TRANSLATOR = b"ELF...\x00libndk_translation.so\x00libndk_translation_proxy_\x00"  # soname + one prefix
+BINFMT = b":arm64_exe:M::magic::/system/bin/ndk_translation_program_runner_binfmt_misc_arm64:P\n"
+
+
 def base_file(_cid, path):
     if path in redro.ZYGOTE_RCS:
         return b"service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote\n", 0o644
     if path == redro.PROPERTY_CONTEXTS:
         return b"ctl.start u:object_r:ctl_start_prop:s0\n", 0o644
+    if path.endswith("/libndk_translation.so"):
+        return TRANSLATOR, 0o644
+    if "libndk_translation_proxy_" in path:
+        return b"proxy-bytes", 0o644
+    if path.endswith("ndk_translation_program_runner_binfmt_misc_arm64"):
+        return b"runner-bytes", 0o755
+    if path.startswith("system/etc/binfmt_misc/"):
+        return BINFMT, 0o644
     return b"\0", 0o644
+
+
+def base_list_dir(_cid, path):
+    if path == "system/lib64":
+        return [("libndk_translation.so", 0o644), ("libndk_translation_proxy_libc.so", 0o644)]
+    if path == "system/lib":
+        return []
+    if path == "system/bin":
+        return [("ndk_translation_program_runner_binfmt_misc_arm64", 0o755)]
+    if path == "system/etc/binfmt_misc":
+        return [("arm64_exe", 0o644)]
+    return []
 
 
 class BaseImageTest(unittest.TestCase):
@@ -40,6 +64,7 @@ class BaseImageTest(unittest.TestCase):
             (redro, "dir_mode", lambda _cid, _path: 0o750),
             (redro, "path_exists", lambda _cid, _path: True),
             (redro, "cp_bytes", base_file),
+            (redro, "list_dir", base_list_dir),
             (redro, "patch_gl", lambda *_args: (1, 1, True)),
             (redro, "patch_disp_token", lambda _path: 1),
             (redro.block_rootfs, "build_pivot_helper", lambda: __file__),
@@ -59,6 +84,8 @@ class BaseImageTest(unittest.TestCase):
                 context = Path(args[-1])
                 staged["dockerfile"] = (context / "Dockerfile").read_text().splitlines()
                 staged["files"] = {str(path.relative_to(context)) for path in context.rglob("*") if path.is_file()}
+                staged["zygote"] = (context / redro.ZYGOTE_RCS[2]).read_text()
+                staged["binfmt"] = (context / "system/etc/binfmt_misc/arm64_exe").read_text()
             return subprocess.CompletedProcess(args, 0, "base-id", "")
 
         with (
@@ -79,6 +106,16 @@ class BaseImageTest(unittest.TestCase):
         self.assertNotIn("system/etc/archspoof/cpuinfo", staged["files"])
         # property_contexts must place the profile values where apps cannot read them.
         self.assertIn(redro.PROPERTY_CONTEXTS, staged["files"])
+        # The native-bridge translator must not name itself in an app's maps: a
+        # neutral copy is staged and the zygote is pointed at it, and no staged
+        # file path carries the translator string.
+        self.assertIn("system/lib64/libarm_compat_core.so", staged["files"])
+        self.assertIn("system/lib64/libarm_compat_core_proxy_libc.so", staged["files"])
+        self.assertIn("system/bin/arm_compat_core_program_runner_binfmt_misc_arm64", staged["files"])
+        self.assertFalse([f for f in staged["files"] if "ndk_translation" in f],
+                         "no staged file may be named after the translator")
+        self.assertIn("-XX:NativeBridge=libarm_compat_core.so", staged["zygote"])
+        self.assertNotIn("ndk_translation", staged["binfmt"])
 
     def launch(self, extra=(), image=BASE_IMAGE, profile=PROFILE):
         calls = []

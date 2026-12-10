@@ -40,6 +40,7 @@ from display_profile import refresh_rate_bits
 import memory_profile
 import drm_profile
 import seed_identity
+import native_bridge as nbridge
 import runtime_profile
 from memory_profile import ram_mib
 
@@ -679,12 +680,59 @@ def cp_bytes(cid, path):
     m = tf.getmembers()[0]
     return tf.extractfile(m).read(), (m.mode & 0o777)
 
+def list_dir(cid, path):
+    """Immediate file names in a container directory -> [(name, mode), ...]."""
+    r = subprocess.run(["docker", "cp", f"{cid}:/{path}", "-"], capture_output=True)
+    if r.returncode:
+        return []
+    base = os.path.basename(path.rstrip("/"))
+    out = []
+    for m in tarfile.open(fileobj=io.BytesIO(r.stdout)).getmembers():
+        rel = m.name[len(base) + 1:] if m.name.startswith(base + "/") else ""
+        if rel and "/" not in rel and m.isfile():
+            out.append((rel, m.mode & 0o777))
+    return out
+
 def write_ctx_file(ctx, path, text, mode):
     dst = os.path.join(ctx, path)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with open(dst, "w") as target:
         target.write(text)
     os.chmod(dst, mode)
+
+def hide_native_bridge(cid, ctx, copied):
+    """Stage neutrally-named copies of the translator, its proxies and the ARM
+    program runner so no 'ndk_translation' path shows in an app's /proc/self/maps.
+    COPY-only: originals stay on disk but unopened. Returns the bridge file name
+    the zygote should load."""
+    libdir = next((f"system/{d}" for d in ("lib64", "lib")
+                   if path_exists(cid, f"system/{d}/{nbridge.OLD_TRANSLATOR}")), None)
+    if libdir is None:
+        return None
+    data, mode = cp_bytes(cid, f"{libdir}/{nbridge.OLD_TRANSLATOR}")
+    _stage_file(ctx, f"{libdir}/{nbridge.NEW_TRANSLATOR}", nbridge.patch_translator(data), mode)
+    copied.append(f"{libdir}/{nbridge.NEW_TRANSLATOR}")
+    proxies = 0
+    for name, fmode in list_dir(cid, libdir):
+        if name.startswith("libndk_translation_proxy_"):
+            pdata, _ = cp_bytes(cid, f"{libdir}/{name}")
+            dest = f"{libdir}/{nbridge.rename_proxy(name)}"
+            _stage_file(ctx, dest, pdata, fmode)
+            copied.append(dest)
+            proxies += 1
+    for rname, rmode in list_dir(cid, "system/bin"):
+        if rname.startswith(nbridge.RUNNER_OLD):
+            rdata, _ = cp_bytes(cid, f"system/bin/{rname}")
+            dest = f"system/bin/{nbridge.rename_runner(rname)}"
+            _stage_file(ctx, dest, rdata, rmode)
+            copied.append(dest)
+    for ename, emode in list_dir(cid, "system/etc/binfmt_misc"):
+        edata, _ = cp_bytes(cid, f"system/etc/binfmt_misc/{ename}")
+        write_ctx_file(ctx, f"system/etc/binfmt_misc/{ename}",
+                       nbridge.rewrite_binfmt(edata.decode()), emode)
+        copied.append(f"system/etc/binfmt_misc/{ename}")
+    print(f"    + native bridge hidden in maps: {nbridge.NEW_TRANSLATOR} + {proxies} proxies, runner/binfmt renamed")
+    return nbridge.NEW_TRANSLATOR
 
 def health_service(cid):
     """Name of the base image's health HAL service, e.g. vendor.health-default."""
@@ -1036,13 +1084,14 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             path_exists(cid, f"system/{lib}/{native_bridge}") for lib in ("lib64", "lib"))
         if native_bridge:
             # Stock Redroid 15 names libnb.so but ships no translator; load nothing there.
+            bridge_load = (hide_native_bridge(cid, ctx, copied) if bridge_present else None) or native_bridge
             zygotes = 0
             for rc in ZYGOTE_RCS if bridge_present else ():
                 data, file_mode = cp_bytes(cid, rc)
                 if data is None:
                     continue
                 text = data.decode()
-                patched = text.replace(" -Xzygote ", f" -Xzygote -XX:NativeBridge={native_bridge} ")
+                patched = text.replace(" -Xzygote ", f" -Xzygote -XX:NativeBridge={bridge_load} ")
                 if patched == text:
                     sys.exit(f"Native bridge hiding: /{rc} has no -Xzygote option")
                 write_ctx_file(ctx, rc, patched, file_mode)
