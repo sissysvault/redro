@@ -50,9 +50,10 @@ def _good_report(serial):
 def guest(report=None, serial=None, arch="aarch64", props="ro.product.model=Pixel 8 Pro\n",
           cpuinfo="CPU part\t: 0xd05\n", version="Linux version 5.15.0-android13\n",
           sensors="Sensor 0: Accelerometer\n", hal="android.hardware.health@2.1::IHealth/default\n",
-          aid=None, maps=None, pid="2055"):
+          aid=None, mac=None, maps=None, pid="2055"):
     serial = serial or seed_identity.serialno(SEED)
     aid = seed_identity.android_id(SEED) if aid is None else aid
+    mac = seed_identity.mac_address(SEED, "eth0") if mac is None else mac
     report = _good_report(serial) if report is None else report
     maps = GOOD_MAPS if maps is None else maps
     log = f"12-10 00:00:00.0  100  100 I RedroProfileProbe: {json.dumps(report)}\n" if report else ""
@@ -71,6 +72,7 @@ def guest(report=None, serial=None, arch="aarch64", props="ro.product.model=Pixe
         elif tail.rstrip().endswith("getprop"): out = props
         elif tail.startswith("lshal") or " lshal" in tail: out = hal
         elif "settings get secure android_id" in tail: out = aid + "\n"
+        elif "/sys/class/net/eth0/address" in tail: out = mac + "\n"
         elif "logcat -d" in tail: out = log
         elif "logcat -c" in tail: out = ""
         elif "am start" in tail: out = ""
@@ -103,13 +105,17 @@ class AuditGate(unittest.TestCase):
         self.assertIn("audit passed", text)
         # the heavy surfaces are actually asserted, not skipped
         for surface in ("GL strings", "sensor list", "sensor service", "Widevine deviceUniqueId",
-                        "Advertising ID (GAID)", "Widevine CDM props", "HAL list", "/proc/version",
-                        "coherence invariants"):
+                        "Advertising ID (GAID)", "eth0 MAC", "Widevine CDM props", "HAL list",
+                        "/proc/version", "coherence invariants"):
             self.assertIn(surface, text)
 
     def test_serial_mismatch_fails(self):
         code, _ = run_audit(guest(serial="WRONGSERIAL1"))
         self.assertIn("ro.serialno is seed-derived", code)
+
+    def test_mac_off_seed_fails(self):
+        code, _ = run_audit(guest(mac="aa:bb:cc:dd:ee:ff"))
+        self.assertIn("eth0 MAC is seed-derived", code)
 
     def test_advertising_id_off_seed_fails(self):
         bad = _good_report(seed_identity.serialno(SEED))

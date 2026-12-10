@@ -425,9 +425,13 @@ def seed_boot_files(seed):
     The value is baked in (the overlay is rendered per run), and both files are
     root-only so apps cannot read the value or see that it was injected."""
     aid = seed_identity.android_id(seed)
-    script = '#!/system/bin/sh\n/system/bin/settings put secure android_id "$1"\n'
+    mac = seed_identity.mac_address(seed, "eth0")
+    # $1 = ANDROID_ID, $2 = eth0 MAC. Both run once frameworks/net are up.
+    script = ('#!/system/bin/sh\n'
+              '/system/bin/settings put secure android_id "$1"\n'
+              '/system/bin/ip link set eth0 address "$2" 2>/dev/null\n')
     rc = ("on property:sys.boot_completed=1\n"
-          f"    exec_background - root shell -- /{SEED_SCRIPT} {aid}\n")
+          f"    exec_background - root shell -- /{SEED_SCRIPT} {aid} {mac}\n")
     return script, rc
 
 GPU_BY_CHIP = {
@@ -1422,6 +1426,11 @@ def audit_surfaces(c, p, seed, app, probe=None):
         check("ANDROID_ID is seed-derived", aid == want_aid, f"{aid} vs {want_aid}")
     else:
         check("ANDROID_ID present", bool(aid) and aid.lower() not in ("null", "9774d56d682e549c"), aid)
+
+    if seed:
+        mac = _guest(c, "cat", "/sys/class/net/eth0/address").strip()
+        want_mac = seed_identity.mac_address(seed, "eth0")
+        check("eth0 MAC is seed-derived", mac == want_mac, f"{mac} vs {want_mac}")
 
     # --- app-API surfaces via the probe ---
     if probe:
