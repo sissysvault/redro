@@ -30,7 +30,11 @@ def base_file(_cid, path):
     if path in redro.ZYGOTE_RCS:
         return b"service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote\n", 0o644
     if path == redro.PROPERTY_CONTEXTS:
-        return b"ctl.start u:object_r:ctl_start_prop:s0\n", 0o644
+        return (b"ctl.start u:object_r:ctl_start_prop:s0\n"
+                b"dalvik.vm.isa.x86.variant u:object_r:dalvik_config_prop:s0 exact string\n"
+                b"dalvik.vm.isa.x86.features u:object_r:dalvik_config_prop:s0 exact string\n"
+                b"dalvik.vm.isa.x86_64.variant u:object_r:dalvik_config_prop:s0 exact string\n"
+                b"dalvik.vm.isa.x86_64.features u:object_r:dalvik_config_prop:s0 exact string\n"), 0o644
     if path.endswith("/libndk_translation.so"):
         return TRANSLATOR, 0o644
     if "libndk_translation_proxy_" in path:

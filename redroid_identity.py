@@ -1190,10 +1190,20 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
         contexts, file_mode = cp_bytes(cid, PROPERTY_CONTEXTS)
         if contexts is None:
             sys.exit(f"Hidden properties: the base has no /{PROPERTY_CONTEXTS}")
+        decoded = contexts.decode()
+        if native_bridge:
+            # The x86/x86_64 dex2oat ISA props carry *exact* context entries in the
+            # base (dalvik_config_prop); an exact match always beats an appended
+            # prefix, so relabel those lines in place to the system-only area.
+            decoded, relabelled = re.subn(
+                r"(?m)^(dalvik\.vm\.isa\.x86(?:_64)?\.(?:variant|features)[ \t]+)u:object_r:\w+:s0",
+                r"\g<1>" + SYSTEM_ONLY_CONTEXT, decoded)
+            if not relabelled:
+                sys.exit("Hidden ISA props: no exact dalvik.vm.isa.x86* entries in " + PROPERTY_CONTEXTS)
         names = (SYSTEM_ONLY_PROPS if native_bridge else ()) + (runtime_profile.PREFIX,)
         lines = "".join(f"{name} {SYSTEM_ONLY_CONTEXT}\n" for name in names)
         write_ctx_file(ctx, PROPERTY_CONTEXTS,
-                       contexts.decode().rstrip("\n") + "\n# Redro: system-only properties\n" + lines, file_mode)
+                       decoded.rstrip("\n") + "\n# Redro: system-only properties\n" + lines, file_mode)
         copied.append(PROPERTY_CONTEXTS)
         # Android 14 and later also keep an appcompat copy of every property area.
         areas = [f"/dev/__properties__/{SYSTEM_ONLY_CONTEXT}",
@@ -1205,7 +1215,7 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
         if native_bridge:
             loading = "via zygote option" if bridge_present else "absent from base, not loaded"
             print(f"    + native bridge {native_bridge} {loading}; {NATIVE_BRIDGE_PROP}=0; "
-                  f"{', '.join(SYSTEM_ONLY_PROPS)} system-only")
+                  f"{', '.join(SYSTEM_ONLY_PROPS)}, dalvik.vm.isa.x86* system-only")
     if profile and a.audio:
         source = audio_profile.PRIMARY_POLICY
         config, file_mode = cp_bytes(cid, source)
@@ -1476,6 +1486,10 @@ def audit_surfaces(c, p, seed, app, probe=None):
     props = _guest(c, "getprop", app_uid=True)
     check("getprop (app UID) free of emulator tells", not _tells(props), ",".join(_tells(props)))
     check("no app-visible ro.redro.* properties", "ro.redro." not in props)
+    # A real ARM phone exposes no x86 dex2oat ISA props; an anti-fraud read of
+    # dalvik.vm.isa.x86* must come back unset, not x86_64 (contradicting arm64 Build).
+    isa_x86 = sorted(l for l in props.splitlines() if "dalvik.vm.isa.x86" in l)
+    check("x86 ISA props hidden from apps", not isa_x86, ",".join(isa_x86))
 
     for proc in ("/proc/cpuinfo", "/proc/version"):
         text = _guest(c, "cat", proc, app_uid=True)

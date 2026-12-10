@@ -616,7 +616,14 @@ esac
             "vendor/build.prop": "ro.dalvik.vm.native.bridge=libnb.so\nro.dalvik.vm.isa.arm64=x86_64\n",
         }
         zygote = "service zygote /system/bin/app_process64 -Xzygote /system/bin --zygote\n"
-        files = {redro.ZYGOTE_RCS[2]: zygote, redro.PROPERTY_CONTEXTS: "ro.dalvik. u:object_r:dalvik_prop:s0\n"}
+        # A real AOSP base carries exact context entries for the x86/x86_64 dex2oat
+        # ISA props; redro relabels them in place to the system-only area.
+        plat_contexts = ("ro.dalvik. u:object_r:dalvik_prop:s0\n"
+                         "dalvik.vm.isa.x86.variant u:object_r:dalvik_config_prop:s0 exact string\n"
+                         "dalvik.vm.isa.x86.features u:object_r:dalvik_config_prop:s0 exact string\n"
+                         "dalvik.vm.isa.x86_64.variant u:object_r:dalvik_config_prop:s0 exact string\n"
+                         "dalvik.vm.isa.x86_64.features u:object_r:dalvik_config_prop:s0 exact string\n")
+        files = {redro.ZYGOTE_RCS[2]: zygote, redro.PROPERTY_CONTEXTS: plat_contexts}
         for translator in (True, False):
             with self.subTest(translator=translator):
                 self._check_native_bridge_build(props, files, translator)
@@ -660,6 +667,14 @@ esac
             self.assertIsNone(staged[redro.ZYGOTE_RCS[2]])
         for name in redro.SYSTEM_ONLY_PROPS:
             self.assertIn(f"{name} {redro.SYSTEM_ONLY_CONTEXT}", staged[redro.PROPERTY_CONTEXTS].splitlines())
+        # The x86 ISA props' exact entries are relabelled in place (a prefix would lose
+        # to them), so apps read them as unset while root (dex2oat) still can.
+        context_lines = staged[redro.PROPERTY_CONTEXTS].splitlines()
+        for isa in ("dalvik.vm.isa.x86.variant", "dalvik.vm.isa.x86.features",
+                    "dalvik.vm.isa.x86_64.variant", "dalvik.vm.isa.x86_64.features"):
+            self.assertIn(f"{isa} {redro.SYSTEM_ONLY_CONTEXT} exact string", context_lines)
+        self.assertNotIn("dalvik.vm.isa.x86.variant u:object_r:dalvik_config_prop:s0",
+                         staged[redro.PROPERTY_CONTEXTS])
         # Bionic maps a property area only when its owner and group are root.
         self.assertIn(f"chown root root /dev/__properties__/{redro.SYSTEM_ONLY_CONTEXT}", staged[redro.SYSTEM_ONLY_RC])
         self.assertIn(f"chmod 0440 /dev/__properties__/{redro.SYSTEM_ONLY_CONTEXT}", staged[redro.SYSTEM_ONLY_RC])

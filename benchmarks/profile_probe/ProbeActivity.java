@@ -197,6 +197,11 @@ public final class ProbeActivity extends Activity {
             }
         }
 
+        // os.arch is a JVM property (invisible to getprop); reCAPTCHA reads it. ART
+        // treats os.arch as unchangeable (set once at VM init from the real ISA), so
+        // it reports the x86_64 execution ISA regardless of the arm64 Build ABI.
+        values.put("os_arch", System.getProperty("os.arch"));
+
         BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
         values.put("bluetooth_adapter", bluetooth != null && bluetooth.getAdapter() != null);
         FingerprintManager fingerprint = getSystemService(FingerprintManager.class);
