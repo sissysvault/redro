@@ -23,28 +23,38 @@ def _run(command, *, capture=False):
     return result.stdout.strip() if capture else ""
 
 
-def build_pivot_helper():
-    """Build the static x86_64 PID 1 wrapper used by the block-rootfs image."""
-    compiler = shutil.which("gcc") or shutil.which("cc")
-    if not compiler:
-        raise RuntimeError("--block-rootfs requires gcc or cc with static libc support")
-    cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "redroid", "rootfs")
+def _static_helper(source, name, cache_dir):
+    """Compile a tiny static helper, content-addressed by its source so an
+    unchanged helper is never rebuilt. A matching prebuilt binary dropped in the
+    cache (e.g. copied from a host that has static libc) is reused as-is, so a
+    machine without glibc-static can still assemble the image."""
     os.makedirs(cache_dir, exist_ok=True)
-    output = os.path.join(cache_dir, "redroid-rootfs-pivot")
-    _run([compiler, "-static", "-O2", "-s", PIVOT_SOURCE, "-o", output])
+    key = hashlib.sha256(open(source, "rb").read()).hexdigest()[:16]
+    output = os.path.join(cache_dir, name)
+    cached = f"{output}.{key}"
+    if not os.path.exists(cached):
+        compiler = shutil.which("gcc") or shutil.which("cc")
+        if not compiler:
+            raise RuntimeError("--block-rootfs requires gcc or cc with static libc support "
+                               f"(or a prebuilt {os.path.basename(cached)} in {cache_dir})")
+        _run([compiler, "-static", "-O2", "-s", source, "-o", cached])
+    shutil.copyfile(cached, output)
     os.chmod(output, 0o755)
     return output
+
+
+def _rootfs_cache_dir():
+    return os.path.join(os.path.expanduser("~"), ".cache", "redroid", "rootfs")
+
+
+def build_pivot_helper():
+    """Build the static x86_64 PID 1 wrapper used by the block-rootfs image."""
+    return _static_helper(PIVOT_SOURCE, "redroid-rootfs-pivot", _rootfs_cache_dir())
 
 
 def _build_loop_dio_helper(cache_dir):
     """Build a small static ioctl helper to enable direct I/O on loop files."""
-    compiler = shutil.which("gcc") or shutil.which("cc")
-    if not compiler:
-        raise RuntimeError("--block-rootfs requires gcc or cc with static libc support")
-    output = os.path.join(cache_dir, "redroid-loop-direct-io")
-    _run([compiler, "-static", "-O2", "-s", LOOP_DIO_SOURCE, "-o", output])
-    os.chmod(output, 0o755)
-    return output
+    return _static_helper(LOOP_DIO_SOURCE, "redroid-loop-direct-io", cache_dir)
 
 
 def inspect_image(image):

@@ -1,8 +1,0 @@
-service redroid-fb-permissions /system/bin/sh -c "while [ ! -c /dev/fb0 ]; do sleep 1; done; chown root:graphics /dev/fb0; chmod 0660 /dev/fb0"
-    class core
-    user root
-    disabled
-    oneshot
-
-on early-init
-    start redroid-fb-permissions

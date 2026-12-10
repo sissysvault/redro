@@ -196,7 +196,13 @@ class BaseImageTest(unittest.TestCase):
         name, overlay = prepare.call_args.args[1:3]
         self.assertEqual(name, "phone-a")
         with tarfile.open(fileobj=io.BytesIO(overlay)) as tar:
-            self.assertIn("zz_redroid_blockroot.rc", " ".join(tar.getnames()))
+            names = tar.getnames()
+            self.assertIn("system/etc/init/zz_fb_permissions.rc", names)
+            rc = tar.extractfile("system/etc/init/zz_fb_permissions.rc").read().decode()
+        # init publishes every service as init.svc.<name>, which apps can read via
+        # getprop; neither that name nor the app-listable file name may say "redroid".
+        self.assertNotIn("redroid", " ".join(names).replace("redroid-rootfs", ""))
+        self.assertNotIn("redroid", rc)
         create = next(args for args, _ in calls if "--name" in args)
         self.assertIn("rootfs-a:/redroid-rootfs", create)
         self.assertNotIn(["docker", "cp"], [args[:2] for args, _ in calls])

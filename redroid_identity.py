@@ -1295,8 +1295,8 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
         df.append('LABEL io.redro.block-rootfs="true"')
         print("    + /system/bin/redroid-rootfs-pivot (static ext4 root switch)")
     if profile and a.block_rootfs:
-        rc_asset = os.path.join(ASSETS_DIR, "blockroot/zz_redroid_blockroot.rc")
-        rc_dest = "system/etc/init/zz_redroid_blockroot.rc"
+        rc_asset = os.path.join(ASSETS_DIR, "blockroot/zz_fb_permissions.rc")
+        rc_dest = "system/etc/init/zz_fb_permissions.rc"
         if not os.path.isfile(rc_asset):
             sys.exit("--block-rootfs init rules are missing")
         rc_staged = os.path.join(ctx, rc_dest)
