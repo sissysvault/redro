@@ -15,6 +15,31 @@ _X86_64_ANDROID_15 = "6450a7f7da9c91c1986bc4f82b719202bf3386f483a36e136e91a49c9b
 _STRING_OFFSET = 24
 _INIT_PATCH_SIZE = 88
 
+# Skia (statically linked into libhwui and SurfaceFlinger's RenderEngine) classifies
+# the GL driver from GL_VENDOR: strcmp(vendor, "ARM") selects GrGLVendor::kARM, and
+# with an unrecognized (Vulkan-backed) ANGLE that turns on client-side dynamic
+# vertex/index buffers and primitive restart (GrGLCaps::init). ANGLE on SwiftShader
+# mishandles those, so a spoofed "ARM" vendor corrupts every HWUI frame (streaks,
+# black wedges, missing toolbars). We keep "ARM" for apps and only make Skia's own
+# literal unmatchable, so Skia stays on its generic path.
+SKIA_FILES = ["system/lib64/libhwui.so", "system/lib/libhwui.so", "system/bin/surfaceflinger"]
+_SKIA_ARM = re.compile(rb"(?<=\x00)ARM\x00")      # standalone, not "gl_LastFragColorARM"
+_SKIA_ARM_NEUTRAL = b"ARm\x00"
+
+
+def neutralize_skia_arm_vendor(data):
+    """Return data with Skia's standalone "ARM" vendor literal made unmatchable.
+
+    Returns None when the literal is absent, raises if it is ambiguous."""
+    hits = [m.start() for m in _SKIA_ARM.finditer(data)]
+    if not hits:
+        return None
+    if len(hits) > 1:
+        raise RuntimeError(f"expected one standalone \"ARM\" literal, found {len(hits)}")
+    patched = bytearray(data)
+    patched[hits[0]:hits[0] + 4] = _SKIA_ARM_NEUTRAL
+    return bytes(patched)
+
 
 class _AngleLayout(NamedTuple):
     init: int
