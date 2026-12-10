@@ -368,10 +368,15 @@ same x86 container and avoiding special hardware:
   contract `AdvertisingIdClient` binds, returning a GAID derived from
   `ro.serialno` — so it is seed-deterministic too. Boot-verified: an app reading
   the ad id through the normal bind path gets the seed-derived UUID (two seeds
-  differ). App Set ID is callback-based and the Firebase installation ID is
-  minted inside each app's own SDK, so both remain derivation-only; MAC applies
-  only once a network profile assigns interfaces (and modern Android hides
-  interface MACs from apps).
+  differ). The **eth0 MAC** is set at boot to the seed-derived value
+  (`ip link set eth0 address …`) and boot-verified via `/sys/class/net/eth0/address`.
+  **App Set ID** cannot be served without GMS: decompiling `play-services-appset`
+  shows its client extends `GmsClient`, so it rides the signature-verified GMS
+  handshake (`GoogleSignatureVerifier` requires `com.google.android.gms` to be
+  Google-signed) — a self-signed stub is rejected. GAID worked only because the
+  legacy `AdvertisingIdClient` is a plain bind with no signature check. The
+  **Firebase installation ID** is minted inside each app's own SDK, so it too has
+  no OS-level surface. Both remain derivation-only.
 - [x] **Determinism / anti-tell audit gate** — `audit <profile> --name C --seed S
   [--probe app.apk]` (re)launches the probe and dumps every app-visible surface
   (getprop, `/proc/cpuinfo`, `/proc/version`, an app's `/proc/<pid>/maps`,
@@ -380,7 +385,7 @@ same x86 container and avoiding special hardware:
   the seed-derived serial, `ANDROID_ID`, Widevine `deviceUniqueId` and GAID match
   expected, the `profile_probe` coherence invariants hold, and no container/
   emulator token leaks — exiting non-zero on any failure.
-  Verified on the VPS: 21/21 checks pass on a seeded Galaxy S23 FE instance.
+  Verified on the VPS: 22/22 checks pass on a seeded Galaxy S23 FE instance.
 - [x] **Native bridge mappings** — the base build stages a neutrally-named copy
   of the translator (`libarm_compat_core.so`) plus renamed proxies and points
   the zygote's `-XX:NativeBridge` flag at it, so an ARM app's `/proc/self/maps`
