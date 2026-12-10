@@ -20,60 +20,94 @@
   "width": "1080",
   "height": "2400",
   "dpi": "420",
+  "refresh_hz": 90,
+  "render_fps": 30,
   "gpu_vendor_id": "0x13B5",
   "gpu_device_id": "0xA8620004",
   "opengles_version": 196610,
-  "battery_mah": 4355,
   "ram_mb": 8192,
-  "refresh_hz": 90,
   "supported_refresh_hz": [
     60,
     90
   ],
-  "render_fps": 30,
   "sensor_metadata": {
     "accelerometer": {
       "name": "LSM6DSV Accelerometer",
       "vendor": "STMicro",
-      "values": [0.02, -0.01, 9.8],
-      "variation_bits": [22, 22, 16],
+      "values": [
+        0.02,
+        -0.01,
+        9.81
+      ],
+      "variation_bits": [
+        22,
+        22,
+        16
+      ],
       "power_ma": 0.001
     },
     "gyroscope": {
       "name": "LSM6DSV Gyroscope",
       "vendor": "STMicro",
-      "values": [0.001, -0.001, 0.0005],
-      "variation_bits": [23, 23, 23],
+      "values": [
+        0.001,
+        -0.001,
+        0.0005
+      ],
+      "variation_bits": [
+        23,
+        23,
+        23
+      ],
       "power_ma": 0.001
     },
     "magnetometer": {
       "name": "MMC56X3X Magnetometer",
       "vendor": "MEMSIC",
-      "values": [21.0, 4.0, 40.0],
-      "variation_bits": [16, 16, 16],
+      "values": [
+        21.0,
+        4.0,
+        40.0
+      ],
+      "variation_bits": [
+        16,
+        16,
+        16
+      ],
       "power_ma": 0.001
     },
     "light": {
       "name": "TMD3719 Ambient Light",
       "vendor": "AMS",
-      "values": [80.0],
+      "values": [
+        80.0
+      ],
       "variation_bits": 23,
       "power_ma": 0.001
     },
     "proximity": {
       "name": "TMD3719 Proximity (wake-up)",
       "vendor": "AMS",
-      "values": [2.5],
+      "values": [
+        5.0
+      ],
       "variation_bits": 23,
       "power_ma": 0.001
     },
     "pressure": {
       "name": "ICP20100 Pressure Sensor",
       "vendor": "InvenSense",
-      "values": [1013.25],
+      "values": [
+        1013.25
+      ],
       "variation_bits": 16,
       "power_ma": 0.001
     }
   },
-  "sensors_disabled": ["relative_humidity", "hinge_angle", "ambient_temperature"]
+  "sensors_disabled": [
+    "ambient_temperature",
+    "relative_humidity",
+    "hinge_angle"
+  ],
+  "battery_mah": 4355
 }

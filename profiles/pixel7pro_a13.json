@@ -20,14 +20,11 @@
   "gpu_vendor_id": "0x13B5",
   "gpu_device_id": "0xA8620004",
   "opengles_version": 196610,
-  "battery_mah": 5000,
   "ram_mb": 12288,
-  "refresh_hz": 120,
   "supported_refresh_hz": [
     60,
     120
   ],
-  "render_fps": 30,
   "width": 1440,
   "height": 3120,
   "dpi": 420,
@@ -35,39 +32,76 @@
     "accelerometer": {
       "name": "LSM6DSV Accelerometer",
       "vendor": "STMicro",
-      "values": [0.02, -0.01, 9.8],
-      "variation_bits": [22, 22, 16]
+      "values": [
+        0.02,
+        -0.01,
+        9.81
+      ],
+      "variation_bits": [
+        22,
+        22,
+        16
+      ]
     },
     "gyroscope": {
       "name": "LSM6DSV Gyroscope",
       "vendor": "STMicro",
-      "values": [0.001, -0.001, 0.0005],
-      "variation_bits": [23, 23, 23]
+      "values": [
+        0.001,
+        -0.001,
+        0.0005
+      ],
+      "variation_bits": [
+        23,
+        23,
+        23
+      ]
     },
     "magnetometer": {
       "name": "Fusion Mag",
       "vendor": "Google",
-      "values": [21.0, 4.0, 40.0],
-      "variation_bits": [16, 16, 16]
+      "values": [
+        21.0,
+        4.0,
+        40.0
+      ],
+      "variation_bits": [
+        16,
+        16,
+        16
+      ]
     },
     "light": {
       "name": "TMD3719 Ambient Light",
       "vendor": "AMS",
-      "values": [80.0],
+      "values": [
+        80.0
+      ],
       "variation_bits": 23
     },
     "proximity": {
       "name": "TMD3719 Proximity (wake-up)",
       "vendor": "AMS",
-      "values": [2.5],
+      "values": [
+        5.0
+      ],
       "variation_bits": 23
     },
     "pressure": {
       "name": "ICP20100 Pressure Sensor",
       "vendor": "InvenSense",
-      "values": [1013.25],
+      "values": [
+        1013.25
+      ],
       "variation_bits": 16
     }
   },
-  "sensors_disabled": ["relative_humidity", "hinge_angle", "ambient_temperature"]
+  "sensors_disabled": [
+    "ambient_temperature",
+    "relative_humidity",
+    "hinge_angle"
+  ],
+  "refresh_hz": 120,
+  "render_fps": 30,
+  "battery_mah": 5000
 }
