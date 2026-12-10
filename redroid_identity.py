@@ -1350,6 +1350,68 @@ def apply_profile(a, p, cid, image):
     print(f"[*] profile : {len(overlay) // 1024} KiB copied into {cid[:12]}")
 
 
+# Tokens that betray a container/emulator rather than a phone; none may surface
+# to an app in getprop, /proc/cpuinfo, or an app process's /proc/self/maps.
+EMULATOR_TOKENS = ("redroid", "goldfish", "ranchu", "ndk_translation", "houdini", "vbox86", "genymotion")
+
+
+def _guest(container, *cmd, app_uid=False):
+    """Run a command in the guest, optionally from an app UID (10087)."""
+    full = ["docker", "exec", container]
+    if app_uid:
+        full += ["/system/xbin/su", "10087,10087,3003"]
+    return subprocess.run(full + list(cmd), text=True, capture_output=True).stdout
+
+
+def cmd_audit(a):
+    """Boot-time regression gate: dump an instance's app-visible surfaces and
+    assert the seed identity holds and no container/emulator tell leaks."""
+    pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    c, seed = a.name, a.seed
+    results = []
+    def check(name, ok, detail=""):
+        results.append((bool(ok), name, detail))
+
+    check("container booted", _guest(c, "getprop", "sys.boot_completed").strip() == "1")
+
+    serial = _guest(c, "getprop", "ro.serialno").strip()
+    if seed:
+        want = seed_identity.serialno(seed)
+        check("ro.serialno is seed-derived", serial == want, f"{serial!r} vs {want!r}")
+        want_wv = _guest(c, "getprop", "ro.serialno").strip()  # Widevine id folds in the serial
+        check("serial stable (same read twice)", serial == want_wv)
+
+    # An ARM app's maps must name no translator; the neutral bridge must be there.
+    pid = _guest(c, "pidof", a.app).strip().split()
+    if pid:
+        maps = _guest(c, "cat", f"/proc/{pid[0]}/maps")
+        tells = sorted({t for t in EMULATOR_TOKENS if t in maps})
+        check(f"{a.app} maps free of translator/emulator tells", not tells, ",".join(tells))
+        check("neutral native bridge is mapped (apps still run)", "libarm_compat_core" in maps)
+    else:
+        check(f"app {a.app} is running (install+launch it first)", False)
+
+    arch = _guest(c, "uname", "-m", app_uid=True).strip()
+    check("uname reports aarch64", arch == "aarch64", arch)
+
+    props = _guest(c, "getprop", app_uid=True)
+    leaked = sorted({t for t in EMULATOR_TOKENS if t in props})
+    check("getprop (app UID) free of emulator tells", not leaked, ",".join(leaked))
+    check("no app-visible ro.redro.* properties", "ro.redro." not in props)
+
+    cpuinfo = _guest(c, "cat", "/proc/cpuinfo", app_uid=True)
+    cpu_tells = sorted({t for t in EMULATOR_TOKENS if t in cpuinfo})
+    check("/proc/cpuinfo free of emulator tells", not cpu_tells, ",".join(cpu_tells))
+
+    print(f"[*] audit {c} ({p['marketname']}" + (f", seed={seed}" if seed else "") + ")")
+    for ok, name, detail in results:
+        print(f"    {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail and not ok else ""))
+    failed = [name for ok, name, _ in results if not ok]
+    if failed:
+        sys.exit(f"[!] audit FAILED: {len(failed)} check(s): {', '.join(failed)}")
+    print(f"[+] audit passed: {len(results)} checks")
+
+
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
@@ -1492,6 +1554,14 @@ def main():
     s.add_argument("--base", help="redroid image to start from (defaults to redroid for --sdk)")
     s.add_argument("--tag")
     s.set_defaults(fn=cmd_base)
+    s = sub.add_parser("audit", help="boot-time regression gate: assert seed identity holds and no emulator tell leaks")
+    s.add_argument("--from", dest="from", help="mobile_fingerprints.json pool")
+    s.add_argument("profile", nargs="?", help="id / model / index, or --random")
+    s.add_argument("--random", action="store_true")
+    s.add_argument("--name", required=True, help="running container to inspect")
+    s.add_argument("--seed", help="seed the instance was launched with (checks derived identifiers)")
+    s.add_argument("--app", default="dev.redro.profileprobe", help="running app whose /proc/<pid>/maps is checked")
+    s.set_defaults(fn=cmd_audit)
     for n, fn in (("list",cmd_list),("preview",cmd_preview),("build",cmd_build),("run",cmd_run)):
         s = sub.add_parser(n)
         s.add_argument("--from", dest="from", help="mobile_fingerprints.json pool")
