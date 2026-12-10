@@ -100,6 +100,7 @@ public final class ProbeActivity extends Activity {
                 report.put("width", metrics.widthPixels);
                 report.put("height", metrics.heightPixels);
                 report.put("density_dpi", metrics.densityDpi);
+                report.put("widevine", widevineIdentity());
                 report.put("refresh_hz", display.getRefreshRate());
                 report.put("presentation_deadline_ns", display.getPresentationDeadlineNanos());
                 report.put("app_vsync_offset_ns", display.getAppVsyncOffsetNanos());
@@ -439,5 +440,25 @@ public final class ProbeActivity extends Activity {
     protected void onDestroy() {
         stopFrameSampling();
         super.onDestroy();
+    }
+
+    private static JSONObject widevineIdentity() {
+        JSONObject result = new JSONObject();
+        java.util.UUID widevine = new java.util.UUID(0xEDEF8BA979D64ACEL, 0xA3C827DCD51D21EDL);
+        try {
+            result.put("supported", android.media.MediaDrm.isCryptoSchemeSupported(widevine));
+            android.media.MediaDrm drm = new android.media.MediaDrm(widevine);
+            byte[] id = drm.getPropertyByteArray(android.media.MediaDrm.PROPERTY_DEVICE_UNIQUE_ID);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : id) hex.append(String.format("%02x", b));
+            result.put("device_unique_id", hex.toString());
+            for (String key : new String[] {"vendor", "version", "securityLevel", "systemId", "description"}) {
+                result.put(key, drm.getPropertyString(key));
+            }
+            drm.close();
+        } catch (Throwable t) {
+            try { result.put("error", t.toString()); } catch (Exception ignored) { }
+        }
+        return result;
     }
 }

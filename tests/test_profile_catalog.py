@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import redroid_identity as redro
 import gles_profile
+import drm_profile
 from camera_profile import patch_camera_manager_smali
 from display_profile import METHODS as DISPLAY_METHODS, patch_display_smali
 from memory_profile import patch_memory_smali, ram_mib
@@ -136,6 +137,7 @@ class ProfileCatalogTest(unittest.TestCase):
                     "camera_ids": tuple(profile.get("camera_ids") or ["0", "1"]),
                     "ram_mib": ram_mib(profile),
                     "system_server_root_group": False,
+                    "widevine_profile": None,
                 })
 
                 launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG)]
@@ -790,6 +792,43 @@ esac
         self.assertEqual(redro.vulkan_device_name({"webgl_renderer": "Adreno (TM) 750"}, "Adreno 750"), "Adreno (TM) 750")
         self.assertEqual(redro.gpu_vulkan_ids({}, "PowerVR B-Series"), (0x1010, 0x35010101))
         self.assertIsNone(gles_profile.redirect_string(b"not an ELF file", b"SwiftShader Device", b"x"))
+
+    def test_each_container_gets_its_own_stable_serial(self):
+        # Device IDs derive from the serial (Widevine deviceUniqueId included), so
+        # containers of one profile must not share it; a restart must keep it.
+        profile = redro.load_pool(CATALOG)[0]
+        first, second = redro.gen_serial(profile, "phone-a"), redro.gen_serial(profile, "phone-b")
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, redro.gen_serial(profile, "phone-a"))
+        self.assertNotIn("ro.serialno", redro.identity_keys("vendor/build.prop", "vendor", dict(profile, baseband="b")))
+
+        def serial_for(name, profile):
+            with (
+                patch("sys.argv", ["redroid_identity.py", "run", profile["id"], "--name", name]),
+                patch.object(redro, "load_pool", return_value=[dict(profile)]),
+                patch.object(redro.block_rootfs, "inspect_image", return_value={"Config": {}}),
+                patch.object(redro.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "id", "")) as run,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                redro.main()
+            return next(arg for arg in run.call_args.args[0] if arg.startswith("androidboot.serialno="))
+
+        self.assertNotEqual(serial_for("phone-a", profile), serial_for("phone-b", profile))
+        explicit = dict(profile, serialno="R5CW1234567")
+        self.assertEqual(serial_for("phone-a", explicit), "androidboot.serialno=R5CW1234567")
+
+    def test_widevine_identity_patch_renames_natives_consistently(self):
+        # libmedia_jni registers the property natives by name: the framework's renamed
+        # natives must match the library's renamed registration strings exactly.
+        jni = b"\0getPropertyByteArray\0getPropertyString\0setPropertyString\0"
+        patched = drm_profile.patch_media_jni(jni)
+        for old, new in drm_profile.NATIVE_RENAMES.items():
+            self.assertEqual(len(old), len(new))
+            self.assertIn(new.encode() + b"\0", patched)
+            self.assertNotIn(old.encode() + b"\0", patched)
+        self.assertIn(b"setPropertyString\0", patched)
+        with self.assertRaisesRegex(RuntimeError, "Expected one"):
+            drm_profile.patch_media_jni(patched)
 
     def test_profile_storage_is_used_unless_data_path_is_explicit(self):
         profile = dict(redro.load_pool(CATALOG)[0], storage_gb=128)

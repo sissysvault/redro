@@ -37,6 +37,7 @@ import block_rootfs
 from camera_profile import camera_ids_for_profile
 from display_profile import refresh_rate_bits
 import memory_profile
+import drm_profile
 from memory_profile import ram_mib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -273,8 +274,8 @@ def identity_keys(path, part, p):
             "ro.board.first_api_level": p["first_api_level"],
             "ro.vendor.build.security_patch": p["security_patch"],
             "ro.bootimage.build.fingerprint": fp,
-            # a real device has a serial + normal bootmode; empty/unknown would be inconsistent
-            "ro.serialno": p.get("serialno", ""),
+            # ro.serialno is left to init, which copies androidboot.serialno (unique per
+            # container, see cmd_run) unless a build.prop has already set it.
             "ro.bootmode": "normal",
             # telephony reads gsm.version.baseband from build.prop; ro.baseband and
             # ro.bootloader are init-derived from ro.boot.* at first stage (default
@@ -390,10 +391,11 @@ def _h(p, salt):
     # Keep generated identifiers stable when a catalog fingerprint differs from its fields.
     return hashlib.sha1((salt + fingerprint_from_fields(p)).encode()).hexdigest()
 
-def gen_serial(p):
-    """Stable, plausible phone-style serial derived from the fingerprint."""
+def gen_serial(p, instance=""):
+    """Stable, plausible phone-style serial from the fingerprint and the container name,
+    so containers of one profile do not share a serial (or IDs derived from it)."""
     alnum = "0123456789ACDEFGHJKLMNPRTUVWXY"
-    n = int(_h(p, "")[:16], 16); s = ""
+    n = int(_h(p, instance)[:16], 16); s = ""
     for _ in range(12):
         s += alnum[n % len(alnum)]; n //= len(alnum)
     return s
@@ -874,7 +876,7 @@ def _build_image(a, p, propmap, base, ctx):
     refresh_hz = p.get("refresh_hz") or DEFAULT_REFRESH_HZ
     camera_ids = camera_ids_for_profile(p) if a.camera_spoof else None
     profile_ram = ram_mib(p)
-    if architecture or refresh_hz is not None or camera_ids or profile_ram is not None or native_bridge:
+    if architecture or refresh_hz is not None or camera_ids or profile_ram is not None or native_bridge or a.widevine:
         cid = subprocess.run(["docker", "create", a.base], check=True, text=True, capture_output=True).stdout.strip()
         try:
             framework, mode = cp_bytes(cid, "system/framework/framework.jar")
@@ -892,10 +894,28 @@ def _build_image(a, p, propmap, base, ctx):
                     supported_refresh_hz=p.get("supported_refresh_hz"),
                     camera_ids=camera_ids, ram_mib=profile_ram,
                     system_server_root_group=bool(native_bridge),
+                    widevine_profile=p if a.widevine else None,
                 )
             except Exception as e:
                 sys.exit(f"App profile framework patch failed: {e}")
             framework_copies.append("COPY system/framework/framework.jar /system/framework/framework.jar")
+            if a.widevine:
+                # MediaDrm's property natives are renamed; libmedia_jni registers them by name.
+                for lib in drm_profile.MEDIA_JNI:
+                    data, mode = cp_bytes(cid, lib)
+                    if data is None:
+                        continue
+                    try:
+                        data = drm_profile.patch_media_jni(data)
+                    except RuntimeError as e:
+                        sys.exit(f"Widevine identity: {e}")
+                    dst = os.path.join(ctx, lib)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    with open(dst, "wb") as target:
+                        target.write(data)
+                    os.chmod(dst, mode)
+                    framework_copies.append(f"COPY {lib} /{lib}")
+                    print(f"    + /{lib} (MediaDrm property natives renamed for Widevine identity)")
             print("    + /system/framework/framework.jar (app profile overrides)")
             if int(base["sdk"] or p["sdk"]) == 30 and "system/build.prop" in copied:
                 # Android 11 zygote aborts when the system boot image extension
@@ -1207,10 +1227,10 @@ def _build_image(a, p, propmap, base, ctx):
 
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
-    if not p.get("serialno"): p["serialno"] = gen_serial(p)
+    image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
+    if not p.get("serialno"): p["serialno"] = gen_serial(p, name)
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
-    image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     image_info = {}
     if a.block_rootfs or not a.disp_rename:
         try:
@@ -1297,6 +1317,8 @@ def main():
             s.add_argument("--lights", action="store_true", help="no effect; kept so existing commands still parse")
             s.add_argument("--vibrator", action="store_true", help="add the software vibrator HAL on compatible Android bases")
             s.add_argument("--audio", action="store_true", help="declare phone speaker and earpiece output ports")
+            s.add_argument("--widevine", action="store_true",
+                           help="answer Widevine MediaDrm identity queries (deviceUniqueId) without a DRM HAL")
             s.add_argument("--fingerprint", action="store_true",
                            help="report a fingerprint sensor feature (presence only, no biometric HAL)")
             s.add_argument("--camera-spoof", action="store_true",

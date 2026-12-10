@@ -15,6 +15,7 @@ from functools import partial
 from pathlib import Path
 
 from camera_profile import CAMERA_MANAGER, patch_camera_manager_smali
+from drm_profile import MEDIA_DRM, patch_media_drm_smali
 from display_profile import DISPLAY, patch_display_smali
 from memory_profile import ACTIVITY_MANAGER, patch_memory_smali
 
@@ -190,7 +191,7 @@ def patch_zygote_init_smali(path):
 
 def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
                         supported_refresh_hz=None, camera_ids=None, ram_mib=None,
-                        system_server_root_group=False):
+                        system_server_root_group=False, widevine_profile=None):
     """Apply the requested app-facing profile changes in one framework rebuild."""
     jar_path = os.path.abspath(jar_path)
     with tempfile.TemporaryDirectory(prefix="redro-abi-framework-") as temp:
@@ -212,6 +213,9 @@ def patch_framework_jar(jar_path, api=33, *, architecture=True, refresh_hz=None,
         if camera_ids:
             pending[CAMERA_MANAGER] = ("android/hardware/camera2/CameraManager.smali",
                                        partial(patch_camera_manager_smali, camera_ids=camera_ids))
+        if widevine_profile is not None:
+            pending[MEDIA_DRM] = ("android/media/MediaDrm.smali",
+                                  partial(patch_media_drm_smali, profile=widevine_profile, api=api))
         if system_server_root_group:
             pending[ZYGOTE_INIT] = ("com/android/internal/os/ZygoteInit.smali", patch_zygote_init_smali)
         if ram_mib is not None:

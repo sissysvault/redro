@@ -62,7 +62,7 @@ python3 redroid_identity.py run pixel7_a13 --image redroid-id:p7-ext4 \
 
 Selection: profile `id`, model name, or `--random` for a fresh device every time.
 From a `--from` pool also by list index. Each instance gets its own generated
-phone-style serial, so parallel test containers stay fully independent — spin up a
+phone-style serial, derived from the profile and the container name, so parallel test containers stay fully independent — spin up a
 whole fleet if you like.
 
 Use the same catalog and profile when you build and launch an image:
@@ -124,6 +124,7 @@ guest's actual resources.
 | **Lights** (`--lights`) | No effect: the ported lights HAL failed on Android 14 and apps cannot detect one | — |
 | **Vibrator** (`--vibrator`) | One software vibrator for Android's haptics APIs | Cuttlefish AIDL vibrator service |
 | **Phone audio** (`--audio`) | Speaker and earpiece outputs with the primary mix's declared sample rates | Primary AudioPolicy device ports and routes |
+| **Widevine ID** (`--widevine`) | `MediaDrm(WIDEVINE_UUID)` opens for apps and returns a per-container `deviceUniqueId` and CDM properties; no playback | Framework `MediaDrm` patch + renamed `libmedia_jni.so` natives |
 | **Fingerprint presence** (`--fingerprint`) | `PackageManager` reports `FEATURE_FINGERPRINT`; no biometric HAL, so `FingerprintManager.isHardwareDetected()` stays false | Vendor permission XML |
 | **Camera presence** (`--camera-spoof`) | PackageManager reports rear, front, and any camera. Apps receive IDs `0` and `1` when Camera2 would otherwise return an empty list. A profile can supply its own `camera_ids`. | Vendor permission XML and a framework enumeration fallback |
 | **Mount table** (`--block-rootfs`) | Android starts from a loop-backed ext4 root; the Docker overlay root is detached before init | ext4 image + direct-I/O loop device + PID 1 `pivot_root` helper; Docker's `/data`, `/dev`, `/proc`, `/sys`, and resolver mounts are carried into the new root |
@@ -307,11 +308,16 @@ same x86 container and avoiding special hardware:
   stock Redroid 15 image names `libnb.so` but ships no ARM translator, so
   Android 15 builds keep the hidden properties and load no bridge; ARM-only
   apps need a base that includes one.
-- [ ] **Widevine DRM device ID** — stock Redroid ships only the ClearKey DRM
-  plugin, so `new MediaDrm(WIDEVINE_UUID)` fails and apps cannot read a
-  `deviceUniqueId`; every real phone has Widevine. Report a Widevine plugin
-  whose `deviceUniqueId` property is unique and stable per guest, with the
-  security level, vendor and version properties a phone reports.
+- [x] **Widevine DRM device ID** — `--widevine` lets app UIDs open
+  `MediaDrm(WIDEVINE_UUID)` without a DRM HAL: scheme queries report Widevine,
+  `deviceUniqueId` is a 32-byte value derived from the container's serial, and
+  `vendor`, `version`, `securityLevel`, `systemId` and `description` read like
+  a Widevine CDM. Sessions, keys and decryption remain unavailable. The
+  property natives are renamed to equal-length names in `libmedia_jni.so` so
+  Java wrappers can take their place. Each container now gets its own serial
+  from its name, which init copies to `ro.serialno`. On the Android 14 Galaxy
+  S24 Ultra guest, two serials gave different IDs and a reboot with the first
+  serial gave the same ID again.
 - [ ] **Native bridge mappings** — an ARM app's `/proc/self/maps` still lists
   `libndk_translation.so` and the ARM libraries under `/system/lib64/arm64`
   and `/system/bin/arm64`. Hiding them requires filtering map reads in app
