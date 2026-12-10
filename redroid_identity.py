@@ -1246,14 +1246,26 @@ def overlay_tar(ctx):
     return buffer.getvalue()
 
 
+def render_profile(a, p, image, cid=None):
+    """The profile's files for a base image as a tar, read from container cid or a temporary one."""
+    a.base = image
+    owned = cid is None
+    if owned:
+        cid = subprocess.run(["docker", "create", image], check=True, text=True, capture_output=True).stdout.strip()
+    try:
+        propmap = extract(image, cid)
+        if not propmap: sys.exit(f"no build.prop found in {image}")
+        with tempfile.TemporaryDirectory(prefix="redroid-profile-") as ctx:
+            _build_image(a, p, propmap, base_atoms(propmap), ctx, mode="profile", cid=cid)
+            return overlay_tar(ctx)
+    finally:
+        if owned:
+            subprocess.run(["docker", "rm", cid], capture_output=True)
+
+
 def apply_profile(a, p, cid, image):
     """Write the profile's files into the created, not yet started, container."""
-    a.base = image
-    propmap = extract(image, cid)
-    if not propmap: sys.exit(f"no build.prop found in {image}")
-    with tempfile.TemporaryDirectory(prefix="redroid-profile-") as ctx:
-        _build_image(a, p, propmap, base_atoms(propmap), ctx, mode="profile", cid=cid)
-        overlay = overlay_tar(ctx)
+    overlay = render_profile(a, p, image, cid)
     r = subprocess.run(["docker", "cp", "-", f"{cid}:/"], input=overlay, capture_output=True)
     if r.returncode:
         sys.exit(f"profile copy failed: {r.stderr.decode(errors='replace').strip()}")
@@ -1293,15 +1305,19 @@ def cmd_run(a):
             print(f"[!] {image} is not a redro base image; its layers are fixed at build time. "
                   f"Ignored: {', '.join('--' + layer.replace('_', '-') for layer in ignored)}")
     rootfs_volume = None
-    if a.block_rootfs and base_sdk:
-        sys.exit("--block-rootfs with a base image is not supported yet: the shared ext4 root lacks the profile")
     if a.block_rootfs:
         if labels.get("io.redro.block-rootfs") != "true":
             sys.exit(f"{image} was not built with --block-rootfs")
         if not entrypoint or not entrypoint[0].startswith("/"):
             sys.exit(f"{image} needs an absolute entrypoint for --block-rootfs")
         try:
-            rootfs_volume = block_rootfs.prepare(image, image_info=image_info)
+            if base_sdk:
+                # Android boots from the ext4 root, so the profile is written there.
+                overlay = render_profile(a, p, image)
+                rootfs_volume = block_rootfs.prepare_container(image, name, overlay, image_info=image_info)
+                print(f"[*] profile : {len(overlay) // 1024} KiB written to {rootfs_volume}")
+            else:
+                rootfs_volume = block_rootfs.prepare(image, image_info=image_info)
         except Exception as e:
             sys.exit(f"block-rootfs preparation failed: {e}")
     data = a.data or os.path.expanduser(f"~/redroid-data/{name}")
@@ -1349,7 +1365,8 @@ def cmd_run(a):
     if base_sdk:
         cid = r.stdout.strip()
         try:
-            apply_profile(a, p, cid, image)
+            if not a.block_rootfs:
+                apply_profile(a, p, cid, image)
         except BaseException:
             subprocess.run(["docker", "rm", cid], capture_output=True)
             raise

@@ -279,3 +279,43 @@ def prepare_data(name, capacity_gb):
                   "--opt", "type=ext4", "--opt", f"device={device}",
                   "--label", f"{label_key}={size}", volume], capture=True)
     return volume
+
+
+def _detach_loop(cache_dir, image_path):
+    device = _find_loop_device(image_path)
+    if device:
+        _run(["docker", "run", "--rm", "--privileged", "--entrypoint", "losetup",
+              PREP_IMAGE, "-d", device], capture=True)
+
+
+def prepare_container(image, name, overlay, *, image_info=None):
+    """Return a volume with this container's own copy of ``image``'s ext4 root,
+    with ``overlay`` (a tar of profile files) written in.
+
+    Containers launched from one base image carry different profiles, so they
+    cannot share the image's root. The copy is sparse; a relaunch under the same
+    name starts again from the image, as a new Docker container would."""
+    if image_info is None:
+        image_info = inspect_image(image)
+    prepare(image, image_info=image_info)
+    cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "redroid", "rootfs")
+    source = os.path.join(cache_dir, image_info["Id"].split(":", 1)[-1][:16] + ".ext4")
+    key = hashlib.sha256(name.encode()).hexdigest()[:16]
+    image_path = os.path.join(cache_dir, f"container-{key}.ext4")
+    volume = f"redroid-rootfs-container-{key}"
+    if _volume_info(volume) is not None:
+        _run(["docker", "volume", "rm", volume], capture=True)
+    _detach_loop(cache_dir, image_path)
+    _run(["cp", "--sparse=always", "--reflink=auto", source, image_path])
+    loop_device = _attach_loop(cache_dir, image_path)
+    _run(["docker", "volume", "create", "--driver", "local",
+          "--opt", "type=ext4", "--opt", f"device={loop_device}",
+          "--label", f"io.redro.rootfs-container={name}", volume], capture=True)
+    extracted = subprocess.run([
+        "docker", "run", "--rm", "-i", "--user", "0:0", "-v", f"{volume}:/redroid-rootfs",
+        "--entrypoint", "/bin/sh", PREP_IMAGE, "-c", "tar -xpf - -C /redroid-rootfs",
+    ], input=overlay, capture_output=True)
+    if extracted.returncode:
+        raise RuntimeError("profile files could not be written to the ext4 root: "
+                           + extracted.stderr.decode(errors="replace").strip())
+    return volume
