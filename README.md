@@ -393,9 +393,17 @@ same x86 container and avoiding special hardware:
   is mapped and `uname -m` stays `aarch64`. The DT_SONAME is kept so proxies and
   the ARM-exec runner still resolve the translator by soname; only library
   file-name strings change, never an exported symbol. Verified on the VPS (0
-  translator tells in a booted app's maps). `/proc/sys/fs/binfmt_misc` is
-  host-global, so the ARM-exec interpreter path only turns neutral on a host
-  without a prior redroid registration.
+  translator tells in a booted app's maps). `/proc/sys/fs/binfmt_misc/arm64_exe`
+  is world-readable and names the translator runner, and its registration is
+  kernel-global (set by whichever redroid container booted first on the host), so
+  our renamed entry can't take effect and unregistering would disturb the host.
+  Instead the base masks the view: an init action mounts an empty tmpfs over
+  `/proc/sys/fs/binfmt_misc` in the container's own mount namespace, so apps see
+  no ARM-translation entries — exactly like a real ARM device. Container-local
+  and non-destructive (the in-kernel registry is untouched, so arm64 code still
+  executes), and host-independent: the view is empty regardless of what the host
+  registered. Verified on the VPS: an app UID sees an empty `binfmt_misc` and
+  `arm64_exe` reads "No such file".
 - [x] **Brand build users and hosts** — `ro.build.user` and `ro.build.host`
   follow stock firmware formats for all 20 catalog brands, and
   Samsung's `ro.build.display.id` is `<build id>.<incremental>`. Hosts are
