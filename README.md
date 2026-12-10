@@ -411,6 +411,9 @@ same x86 container and avoiding special hardware:
 
 ## Future roadmap
 
+- [ ] **Efficiency and build speed** — reduce the time and disk space each
+  profile build takes.
+
 These layers currently report realistic, profile-consistent values for
 identity checks. They are not calibrated against measurements from physical
 devices, so they are suitable for realism, not for workloads that depend on
