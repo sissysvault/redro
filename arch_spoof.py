@@ -21,11 +21,22 @@ def load_socs(path):
     with open(path) as source:
         return json.load(source)
 
+# Marketing tiers that raise clocks or the GPU but keep the CPU core topology, so a
+# profile carrying one maps to the same cpuinfo as the base part.
+_TIER_SUFFIXES = (" accelerated edition", " ultimate", " ultra", " pro", " max", " 5g", " 4g")
+
+
 def soc_model_name(value):
-    name = " ".join(value.casefold().split())
-    for vendor in ("google", "qualcomm", "samsung", "mediatek"):
+    name = " ".join(value.casefold().replace("-", " ").split())
+    for vendor in ("google", "qualcomm", "samsung", "mediatek", "unisoc"):
         name = name.removeprefix(vendor + " ")
-    return name.removesuffix(" 5g") if name.startswith("snapdragon ") else name
+    changed = True
+    while changed:
+        changed = False
+        for suffix in _TIER_SUFFIXES:
+            if name.endswith(suffix) and name != suffix.strip():
+                name, changed = name[: -len(suffix)], True
+    return name
 
 def gen_cpuinfo(profile, socs):
     name = profile.get("chipset") or profile.get("platform") or ""

@@ -20,7 +20,7 @@ from camera_profile import patch_camera_manager_smali
 from display_profile import METHODS as DISPLAY_METHODS, patch_display_smali
 from memory_profile import patch_memory_smali, ram_mib
 import sensor_metadata
-from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs
+from arch_spoof import files as architecture_files, gen_cpuinfo, load_socs, soc_model_name
 import health_profile
 import runtime_profile
 
@@ -81,11 +81,25 @@ class ProfileCatalogTest(unittest.TestCase):
             "Samsung Exynos 2200": {"0xd48": 1, "0xd47": 3, "0xd46": 4},
             "Samsung Exynos 2400e": {"0xd82": 1, "0xd81": 5, "0xd80": 4},
             "MediaTek Helio G99": {"0xd0b": 2, "0xd05": 6},
+            "MediaTek Helio G25": {"0xd03": 8},
+            "Qualcomm Snapdragon 680": {"0xd09": 4, "0xd03": 4},
+            "MediaTek Dimensity 8100-Ultra": {"0xd41": 4, "0xd05": 4},
+            "Snapdragon 695 5G": {"0xd41": 2, "0xd05": 6},
+            "MediaTek Dimensity 9300": {"0xd82": 4, "0xd81": 4},
         }.items():
             with self.subTest(chipset=chipset):
                 fields = gen_cpuinfo({"chipset": chipset}, socs).splitlines()
                 self.assertEqual(Counter(line.split(":", 1)[1].strip() for line in fields
                                          if line.startswith("CPU part\t")), parts)
+
+    def test_catalog_chipsets_map_to_known_cores(self):
+        # A realistic CPU report for the whole catalog: only Oryon-based parts, whose
+        # cpuinfo part numbers are not published, may fall back to generic cores.
+        socs = load_socs(redro.SOCS)
+        known = {soc_model_name(name) for name in socs if name != "_default"}
+        generic = sorted({p.get("chipset") for p in redro.load_pool(CATALOG)
+                          if p.get("chipset") and soc_model_name(p["chipset"]) not in known})
+        self.assertEqual(generic, ["Snapdragon 8 Elite"])
 
     def test_catalog_build_and_launch(self):
         profiles = redro.load_pool(CATALOG)
