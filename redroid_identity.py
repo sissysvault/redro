@@ -1076,6 +1076,16 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             copied.append(path)
         print(f"    + battery simulator for {service} ({health_profile.battery_capacity_mah(p)} mAh)")
     if machinery:
+        # Non-GMS Advertising ID provider: a stub com.google.android.gms system
+        # app answering AdvertisingIdClient with a serial-derived (so seed-derived)
+        # GAID. Stock bases have no GMS, so apps otherwise get nothing.
+        stub = os.path.join(HERE, "benchmarks", "gms_stub", "gms-stub.apk")
+        if os.path.isfile(stub):
+            dest = "system/app/RedroGmsAdId/RedroGmsAdId.apk"
+            with open(stub, "rb") as f:
+                _stage_file(ctx, dest, f.read(), 0o644)
+            copied.append(dest)
+            print("    + /system/app/RedroGmsAdId (non-GMS Advertising ID provider)")
         # Redroid ships a setuid su in /system/xbin. Android 13+ bases keep that
         # directory closed to app UIDs; close it on bases where apps can traverse it.
         xbin = dir_mode(cid, "system/xbin")
@@ -1417,20 +1427,28 @@ def audit_surfaces(c, p, seed, app, probe=None):
     if probe:
         _guest(c, "mkdir", "-p", "/data/local/tmp")
         subprocess.run(["docker", "cp", probe, f"{c}:/data/local/tmp/probe.apk"], capture_output=True)
+        # Uninstall first: a stale, differently-signed probe in persistent /data
+        # makes `pm install -r` fail on the signature and keep the old build.
+        _guest(c, "pm", "uninstall", app)
         _guest(c, "pm", "install", "-r", "/data/local/tmp/probe.apk")
     _guest(c, "logcat", "-c")
     _guest(c, "am", "start", "-W", "-n", f"{app}/.ProbeActivity",
            "--ez", "measure_hardware", "true", "--ez", "measure_gles", "true")
-    import time as _t; _t.sleep(8)
-    log = _guest(c, "logcat", "-d", "-s", "RedroProfileProbe:I").splitlines()
+    # The probe may retry the Advertising ID bind (provider cold start), so poll
+    # for the report rather than assuming a fixed delay.
+    import time as _t
     report = None
-    for line in log:
-        stripped = line.split("RedroProfileProbe: ", 1)[-1].strip()
-        if stripped.startswith("{"):
-            try:
-                report = json.loads(stripped)
-            except ValueError:
-                pass
+    for _ in range(25):
+        _t.sleep(2)
+        for line in _guest(c, "logcat", "-d", "-s", "RedroProfileProbe:I").splitlines():
+            stripped = line.split("RedroProfileProbe: ", 1)[-1].strip()
+            if stripped.startswith("{"):
+                try:
+                    report = json.loads(stripped)
+                except ValueError:
+                    pass
+        if report is not None:
+            break
 
     pid = _guest(c, "pidof", app).strip().split()
     if pid:
@@ -1469,6 +1487,9 @@ def audit_surfaces(c, p, seed, app, probe=None):
         want_id = hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
         check("Widevine deviceUniqueId is seed-derived",
               wv.get("device_unique_id") == want_id, f"{wv.get('device_unique_id')} vs {want_id}")
+        want_gaid = seed_identity.gaid_from_serial(serial)
+        check("Advertising ID (GAID) is seed-derived (non-GMS stub)",
+              report.get("advertising_id") == want_gaid, f"{report.get('advertising_id')} vs {want_gaid}")
     return results
 
 

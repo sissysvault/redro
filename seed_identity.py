@@ -90,9 +90,21 @@ def ssaid_userkey(seed):
     return _hkdf(seed, "ssaid_userkey", 32).hex()
 
 
+def gaid_from_serial(serial):
+    """Advertising ID as a function of the serial, so the on-device GMS-contract
+    stub (which can read only ro.serialno, not the seed) computes the same UUID.
+    Mirror this byte-for-byte in RedroAdIdService.java."""
+    b = bytearray(hashlib.sha256(("advertising_id:" + serial).encode()).digest()[:16])
+    b[6] = (b[6] & 0x0F) | 0x40
+    b[8] = (b[8] & 0x3F) | 0x80
+    h = b.hex()
+    return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+
+
 def advertising_id(seed):
-    """Default Google Advertising ID (GAID), a UUID."""
-    return _uuid4(_hkdf(seed, "advertising_id", 16))
+    """Default Google Advertising ID (GAID): a UUID, routed through the serial so
+    the guest (serial-only) and this (seed) agree. serial = serialno(seed)."""
+    return gaid_from_serial(serialno(seed))
 
 
 def app_set_id(seed):

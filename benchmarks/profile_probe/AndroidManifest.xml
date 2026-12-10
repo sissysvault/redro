@@ -5,6 +5,14 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <!-- Android 11+ package visibility: see the Advertising ID provider, as the
+         real AdvertisingIdClient library's manifest does. -->
+    <queries>
+        <package android:name="com.google.android.gms" />
+        <intent>
+            <action android:name="com.google.android.gms.ads.identifier.service.START" />
+        </intent>
+    </queries>
     <application android:label="Redro Profile Probe">
         <activity android:name=".ProbeActivity" android:exported="true" />
     </application>

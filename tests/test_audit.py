@@ -39,6 +39,7 @@ def _good_report(serial):
     salt = runtime_profile.widevine_salt(_profile())
     wv_id = hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
     return {
+        "advertising_id": seed_identity.gaid_from_serial(serial),
         "gles": {"vendor": "Qualcomm", "renderer": "Adreno (TM) 750", "version": "OpenGL ES 3.2"},
         "sensor_count": 7,
         "widevine": {"vendor": "Google", "systemId": "4321", "device_unique_id": wv_id,
@@ -102,12 +103,19 @@ class AuditGate(unittest.TestCase):
         self.assertIn("audit passed", text)
         # the heavy surfaces are actually asserted, not skipped
         for surface in ("GL strings", "sensor list", "sensor service", "Widevine deviceUniqueId",
-                        "Widevine CDM props", "HAL list", "/proc/version", "coherence invariants"):
+                        "Advertising ID (GAID)", "Widevine CDM props", "HAL list", "/proc/version",
+                        "coherence invariants"):
             self.assertIn(surface, text)
 
     def test_serial_mismatch_fails(self):
         code, _ = run_audit(guest(serial="WRONGSERIAL1"))
         self.assertIn("ro.serialno is seed-derived", code)
+
+    def test_advertising_id_off_seed_fails(self):
+        bad = _good_report(seed_identity.serialno(SEED))
+        bad["advertising_id"] = "00000000-0000-4000-8000-000000000000"
+        code, _ = run_audit(guest(report=bad))
+        self.assertIn("Advertising ID (GAID) is seed-derived", code)
 
     def test_widevine_id_off_seed_fails(self):
         bad = _good_report(seed_identity.serialno(SEED))

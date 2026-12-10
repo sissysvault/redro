@@ -126,6 +126,7 @@ public final class ProbeActivity extends Activity {
             report.put("has_vibrator", vibrator != null && vibrator.hasVibrator());
             if (getIntent().getBooleanExtra("measure_hardware", false)) {
                 report.put("build_fingerprint", Build.FINGERPRINT);
+                report.put("advertising_id", readAdvertisingId());
                 report.put("phone_hardware", readPhoneHardware(packages));
                 report.put("battery", readBattery());
                 report.put("sensor_count", logSensors());
@@ -440,6 +441,56 @@ public final class ProbeActivity extends Activity {
     protected void onDestroy() {
         stopFrameSampling();
         super.onDestroy();
+    }
+
+    // Read the Advertising ID the way apps do: bind the GMS-contract service and
+    // talk the IAdvertisingIdService protocol. The callback is delivered on a
+    // background executor so the main thread can block for the (fast) result.
+    private String readAdvertisingId() {
+        // Retry: the provider process may cold-start on the first bind.
+        String last = "unavailable";
+        for (int attempt = 0; attempt < 3; attempt++) {
+            last = bindAdvertisingId();
+            if (last != null && last.length() == 36 && last.indexOf('-') == 8) return last;
+            try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
+        }
+        return last;
+    }
+
+    private String bindAdvertisingId() {
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final android.os.IBinder[] holder = new android.os.IBinder[1];
+        android.content.ServiceConnection conn = new android.content.ServiceConnection() {
+            public void onServiceConnected(android.content.ComponentName n, android.os.IBinder s) {
+                holder[0] = s; latch.countDown();
+            }
+            public void onServiceDisconnected(android.content.ComponentName n) { }
+        };
+        Intent intent = new Intent("com.google.android.gms.ads.identifier.service.START");
+        intent.setPackage("com.google.android.gms");
+        java.util.concurrent.ExecutorService exec = java.util.concurrent.Executors.newSingleThreadExecutor();
+        boolean bound = false;
+        try {
+            bound = bindService(intent, android.content.Context.BIND_AUTO_CREATE, exec, conn);
+            if (!bound) return "bind_failed";
+            if (!latch.await(12, java.util.concurrent.TimeUnit.SECONDS) || holder[0] == null) return "no_service";
+            android.os.Parcel data = android.os.Parcel.obtain();
+            android.os.Parcel reply = android.os.Parcel.obtain();
+            try {
+                data.writeInterfaceToken("com.google.android.gms.ads.identifier.internal.IAdvertisingIdService");
+                holder[0].transact(1, data, reply, 0);
+                reply.readException();
+                String id = reply.readString();
+                return id == null ? "null_id" : id;
+            } finally {
+                data.recycle(); reply.recycle();
+            }
+        } catch (Throwable t) {
+            return "error:" + t;
+        } finally {
+            if (bound) { try { unbindService(conn); } catch (Throwable ignored) { } }
+            exec.shutdownNow();
+        }
     }
 
     private static JSONObject widevineIdentity() {

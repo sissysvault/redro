@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+mobile_fingerprints.backup.json
+mobile_fingerprints.local-backup.json

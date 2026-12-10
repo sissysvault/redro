@@ -75,6 +75,16 @@ class SeedFormats(unittest.TestCase):
         self.assertNotEqual(seed_identity.mac_address("seed-1", "wlan0"),
                             seed_identity.mac_address("seed-1", "eth0"))
 
+    def test_gaid_from_serial_fixed_vector(self):
+        # Pins the exact algorithm RedroAdIdService.java must reproduce byte-for-byte.
+        # If this changes, the Java stub and the Python expected value diverge.
+        self.assertEqual(seed_identity.gaid_from_serial("ABCDEF012345"),
+                         "ae24eac6-6b67-46f2-bff7-0dba2b63c71b")
+
+    def test_advertising_id_routes_through_serial(self):
+        self.assertEqual(seed_identity.advertising_id("seed-1"),
+                         seed_identity.gaid_from_serial(seed_identity.serialno("seed-1")))
+
     def test_ssaid_xml_carries_the_seeded_key(self):
         xml = seed_identity.ssaid_xml("seed-1")
         self.assertIn(seed_identity.ssaid_userkey("seed-1"), xml)

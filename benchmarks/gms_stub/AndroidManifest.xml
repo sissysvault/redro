@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.google.android.gms"
+    android:versionCode="1"
+    android:versionName="1.0">
+    <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="34" />
+    <application android:label="Google Play services" android:hasCode="true">
+        <service
+            android:name="com.google.android.gms.RedroAdIdService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.ads.identifier.service.START" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
