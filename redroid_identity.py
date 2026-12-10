@@ -414,22 +414,21 @@ def apply_seed(a, p):
         return
     p["serialno"] = seed_identity.serialno(seed)
 
-def seed_ssaid(data, seed):
-    """Seed SettingsProvider's per-user SSAID key so every app's ANDROID_ID is a
-    deterministic function of the seed. Written before first boot; best-effort,
-    since an existing /data already carries its own key."""
-    path = os.path.join(data, seed_identity.SSAID_PATH)
-    if os.path.exists(path):
-        print(f"[!] seed : {path} exists, leaving ANDROID_ID key as-is")
-        return
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(seed_identity.ssaid_xml(seed))
-        os.chmod(path, 0o600)
-        print(f"[*] seed : ANDROID_ID key seeded in {seed_identity.SSAID_PATH}")
-    except OSError as e:
-        print(f"[!] seed : could not seed ANDROID_ID key ({e})")
+SEED_SCRIPT = "system/bin/redro_seed_ids.sh"
+SEED_RC = "system/etc/init/zz_redro_seed.rc"
+
+
+def seed_boot_files(seed):
+    """A boot-completed setter for identifiers that only exist once the frameworks
+    are up. ANDROID_ID is a plain secure setting on these bases (not the SSAID
+    key), writable with `settings put`; init runs the script once boot completes.
+    The value is baked in (the overlay is rendered per run), and both files are
+    root-only so apps cannot read the value or see that it was injected."""
+    aid = seed_identity.android_id(seed)
+    script = '#!/system/bin/sh\n/system/bin/settings put secure android_id "$1"\n'
+    rc = ("on property:sys.boot_completed=1\n"
+          f"    exec_background - root shell -- /{SEED_SCRIPT} {aid}\n")
+    return script, rc
 
 GPU_BY_CHIP = {
     "tensor g3": "Immortalis-G715", "tensor g2": "Mali-G710",
@@ -1001,6 +1000,12 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
         write_ctx_file(ctx, runtime_profile.RC, runtime_profile.rc(props), runtime_profile.RC_MODE)
         copied.append(runtime_profile.RC)
         print(f"    + /{runtime_profile.RC} ({len(props)} hidden profile values)")
+        if a.__dict__.get("seed"):
+            script, rc = seed_boot_files(a.seed)
+            write_ctx_file(ctx, SEED_SCRIPT, script, 0o755)
+            write_ctx_file(ctx, SEED_RC, rc, 0o600)
+            copied += [SEED_SCRIPT, SEED_RC]
+            print(f"    + /{SEED_RC} (seeds ANDROID_ID at boot)")
     if machinery:
         everything = mode == "base"
         framework, file_mode = cp_bytes(cid, "system/framework/framework.jar")
@@ -1363,47 +1368,108 @@ def _guest(container, *cmd, app_uid=False):
     return subprocess.run(full + list(cmd), text=True, capture_output=True).stdout
 
 
-def cmd_audit(a):
-    """Boot-time regression gate: dump an instance's app-visible surfaces and
-    assert the seed identity holds and no container/emulator tell leaks."""
-    pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
-    c, seed = a.name, a.seed
+def _tells(text):
+    return sorted({t for t in EMULATOR_TOKENS if t in (text or "")})
+
+
+def audit_surfaces(c, p, seed, app, probe=None):
+    """Collect an instance's app-visible surfaces and return a list of
+    (ok, name, detail) checks. Split out so tests can drive it with a stub
+    guest. The probe is (re)launched to read API-only surfaces (GL strings,
+    sensor count, Widevine identity, coherence)."""
     results = []
     def check(name, ok, detail=""):
         results.append((bool(ok), name, detail))
 
     check("container booted", _guest(c, "getprop", "sys.boot_completed").strip() == "1")
 
+    # --- shell surfaces (getprop, /proc, uname, HAL list, ANDROID_ID) ---
     serial = _guest(c, "getprop", "ro.serialno").strip()
     if seed:
         want = seed_identity.serialno(seed)
         check("ro.serialno is seed-derived", serial == want, f"{serial!r} vs {want!r}")
-        want_wv = _guest(c, "getprop", "ro.serialno").strip()  # Widevine id folds in the serial
-        check("serial stable (same read twice)", serial == want_wv)
-
-    # An ARM app's maps must name no translator; the neutral bridge must be there.
-    pid = _guest(c, "pidof", a.app).strip().split()
-    if pid:
-        maps = _guest(c, "cat", f"/proc/{pid[0]}/maps")
-        tells = sorted({t for t in EMULATOR_TOKENS if t in maps})
-        check(f"{a.app} maps free of translator/emulator tells", not tells, ",".join(tells))
-        check("neutral native bridge is mapped (apps still run)", "libarm_compat_core" in maps)
-    else:
-        check(f"app {a.app} is running (install+launch it first)", False)
 
     arch = _guest(c, "uname", "-m", app_uid=True).strip()
     check("uname reports aarch64", arch == "aarch64", arch)
 
     props = _guest(c, "getprop", app_uid=True)
-    leaked = sorted({t for t in EMULATOR_TOKENS if t in props})
-    check("getprop (app UID) free of emulator tells", not leaked, ",".join(leaked))
+    check("getprop (app UID) free of emulator tells", not _tells(props), ",".join(_tells(props)))
     check("no app-visible ro.redro.* properties", "ro.redro." not in props)
 
     cpuinfo = _guest(c, "cat", "/proc/cpuinfo", app_uid=True)
-    cpu_tells = sorted({t for t in EMULATOR_TOKENS if t in cpuinfo})
-    check("/proc/cpuinfo free of emulator tells", not cpu_tells, ",".join(cpu_tells))
+    check("/proc/cpuinfo free of emulator tells", not _tells(cpuinfo), ",".join(_tells(cpuinfo)))
 
-    print(f"[*] audit {c} ({p['marketname']}" + (f", seed={seed}" if seed else "") + ")")
+    hal = _guest(c, "lshal", "--neat", "-i") or _guest(c, "lshal")
+    check("HAL list free of emulator tells", not _tells(hal), ",".join(_tells(hal)))
+
+    aid = _guest(c, "settings", "get", "secure", "android_id").strip()
+    if seed:
+        want_aid = seed_identity.android_id(seed)
+        check("ANDROID_ID is seed-derived", aid == want_aid, f"{aid} vs {want_aid}")
+    else:
+        check("ANDROID_ID present", bool(aid) and aid.lower() not in ("null", "9774d56d682e549c"), aid)
+
+    # --- app-API surfaces via the probe ---
+    if probe:
+        _guest(c, "mkdir", "-p", "/data/local/tmp")
+        subprocess.run(["docker", "cp", probe, f"{c}:/data/local/tmp/probe.apk"], capture_output=True)
+        _guest(c, "pm", "install", "-r", "/data/local/tmp/probe.apk")
+    _guest(c, "logcat", "-c")
+    _guest(c, "am", "start", "-W", "-n", f"{app}/.ProbeActivity",
+           "--ez", "measure_hardware", "true", "--ez", "measure_gles", "true")
+    import time as _t; _t.sleep(8)
+    log = _guest(c, "logcat", "-d", "-s", "RedroProfileProbe:I").splitlines()
+    report = None
+    for line in log:
+        stripped = line.split("RedroProfileProbe: ", 1)[-1].strip()
+        if stripped.startswith("{"):
+            try:
+                report = json.loads(stripped)
+            except ValueError:
+                pass
+
+    pid = _guest(c, "pidof", app).strip().split()
+    if pid:
+        maps = _guest(c, "cat", f"/proc/{pid[0]}/maps")
+        check(f"{app} /proc/self/maps free of translator/emulator tells", not _tells(maps), ",".join(_tells(maps)))
+        check("neutral native bridge is mapped (apps still run)", "libarm_compat_core" in maps)
+    else:
+        check(f"app {app} running (pass --probe to install it)", False)
+
+    if report is None:
+        check("probe report captured (GL/sensors/Widevine)", False)
+        return results
+
+    sys.path.insert(0, os.path.join(HERE, "benchmarks", "profile_probe"))
+    import verify as probe_verify
+    check("coherence invariants hold", not probe_verify.check_report(p, report),
+          "; ".join(probe_verify.check_report(p, report)[:3]))
+
+    gles = report.get("gles", {}) or {}
+    gl_text = " ".join(str(gles.get(k, "")) for k in ("vendor", "renderer", "version"))
+    check("GL strings present", bool(gles.get("renderer")), str(gles)[:80])
+    check("GL strings free of emulator tells", not _tells(gl_text), ",".join(_tells(gl_text)))
+
+    check("sensor list present", isinstance(report.get("sensor_count"), int) and report["sensor_count"] > 0,
+          str(report.get("sensor_count")))
+
+    wv = report.get("widevine", {}) or {}
+    check("Widevine identity present", bool(wv.get("systemId")) and bool(wv.get("device_unique_id")))
+    if seed and serial:
+        salt = runtime_profile.widevine_salt(p)
+        want_id = hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
+        check("Widevine deviceUniqueId is seed-derived",
+              wv.get("device_unique_id") == want_id, f"{wv.get('device_unique_id')} vs {want_id}")
+    return results
+
+
+def cmd_audit(a):
+    """Boot-time regression gate: dump an instance's app-visible surfaces and
+    assert the seed identity holds, coherence invariants hold, and no
+    container/emulator tell leaks."""
+    pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
+    results = audit_surfaces(a.name, p, a.seed, a.app, probe=a.__dict__.get("probe"))
+    print(f"[*] audit {a.name} ({p['marketname']}" + (f", seed={a.seed}" if a.seed else "") + ")")
     for ok, name, detail in results:
         print(f"    {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail and not ok else ""))
     failed = [name for ok, name, _ in results if not ok]
@@ -1471,8 +1537,6 @@ def cmd_run(a):
             sys.exit(f"Profile storage preparation failed: {e}")
     else:
         os.makedirs(data, exist_ok=True)
-    if a.__dict__.get("seed"):
-        seed_ssaid(data, a.seed)
     w = int(p.get("width") or 720)
     h = int(p.get("height") or 1280)
     dpi = p.get("dpi") or 320
@@ -1560,7 +1624,8 @@ def main():
     s.add_argument("--random", action="store_true")
     s.add_argument("--name", required=True, help="running container to inspect")
     s.add_argument("--seed", help="seed the instance was launched with (checks derived identifiers)")
-    s.add_argument("--app", default="dev.redro.profileprobe", help="running app whose /proc/<pid>/maps is checked")
+    s.add_argument("--app", default="dev.redro.profileprobe", help="probe app package whose API surfaces and /proc/<pid>/maps are checked")
+    s.add_argument("--probe", help="probe APK to install before auditing (else assumed already installed)")
     s.set_defaults(fn=cmd_audit)
     for n, fn in (("list",cmd_list),("preview",cmd_preview),("build",cmd_build),("run",cmd_run)):
         s = sub.add_parser(n)
