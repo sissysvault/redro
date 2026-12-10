@@ -357,16 +357,22 @@ same x86 container and avoiding special hardware:
   field (serial, `ANDROID_ID`, SSAID userkey, GAID, App Set ID, Firebase IID,
   MAC) so one seed reproduces the identity byte-for-byte and two seeds collide on
   nothing. The seed overrides the serial — which cascades into the Widevine
-  `deviceUniqueId` — and seeds SettingsProvider's SSAID userkey so every app's
-  `ANDROID_ID` is a function of the seed. On the VPS, a booted instance's
-  `ro.serialno` matched the seed-derived value. GAID / App Set ID / Firebase IID
-  are owned by GMS or the app at runtime; the seed values are derived for when
-  such a profile exists.
-- [x] **Determinism / anti-tell audit gate** — `audit <profile> --name C --seed S`
-  dumps a booted instance's app-visible surfaces (getprop, `/proc/cpuinfo`, an
-  app's `/proc/<pid>/maps`, `uname`, `ro.serialno`) and asserts the seed identity
-  holds and no container/emulator token leaks, exiting non-zero on any failure.
-  Verified on the VPS: 9/9 checks pass on a seeded Galaxy S23 FE instance.
+  `deviceUniqueId` — and a boot-completed init action in the per-run overlay runs
+  `settings put secure android_id <seed value>` so `Settings.Secure.ANDROID_ID`
+  is the seed-derived value. Boot-verified on the VPS: two instances with the
+  same seed (fresh data each) reported the identical `ro.serialno` and
+  `ANDROID_ID` equal to the derived values, and a different seed differed on
+  both. GAID / App Set ID / Firebase IID are owned by GMS or the app at runtime,
+  and MAC applies only once a network profile exists; the seed values are derived
+  for when they do.
+- [x] **Determinism / anti-tell audit gate** — `audit <profile> --name C --seed S
+  [--probe app.apk]` (re)launches the probe and dumps every app-visible surface
+  (getprop, `/proc/cpuinfo`, an app's `/proc/<pid>/maps`, `uname`, the HAL list
+  via `lshal`, GL strings, sensor count, Widevine props, `ro.serialno`,
+  `ANDROID_ID`). It asserts the seed-derived serial, `ANDROID_ID` and Widevine
+  `deviceUniqueId` match expected, the `profile_probe` coherence invariants hold,
+  and no container/emulator token leaks — exiting non-zero on any failure.
+  Verified on the VPS: 16/16 checks pass on a seeded Galaxy S23 FE instance.
 - [x] **Native bridge mappings** — the base build stages a neutrally-named copy
   of the translator (`libarm_compat_core.so`) plus renamed proxies and points
   the zygote's `-XX:NativeBridge` flag at it, so an ARM app's `/proc/self/maps`
