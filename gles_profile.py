@@ -16,29 +16,39 @@ _STRING_OFFSET = 24
 _INIT_PATCH_SIZE = 88
 
 # Skia (statically linked into libhwui and SurfaceFlinger's RenderEngine) classifies
-# the GL driver from GL_VENDOR: strcmp(vendor, "ARM") selects GrGLVendor::kARM, and
-# with an unrecognized (Vulkan-backed) ANGLE that turns on client-side dynamic
-# vertex/index buffers and primitive restart (GrGLCaps::init). ANGLE on SwiftShader
-# mishandles those, so a spoofed "ARM" vendor corrupts every HWUI frame (streaks,
-# black wedges, missing toolbars). We keep "ARM" for apps and only make Skia's own
-# literal unmatchable, so Skia stays on its generic path.
+# the GL driver from GL_VENDOR with an exact strcmp. For vendor "ARM", "Qualcomm" or
+# "Imagination Technologies" it sets GrGLCaps::fPreferClientSideDynamicBuffers (guarded
+# by angleBackend()==kUnknown, which our spoofed GL_RENDERER forces since it drops the
+# "ANGLE (" prefix). ANGLE-on-SwiftShader mishandles client-side dynamic vertex/index
+# arrays, so a spoofed Mali / Adreno / PowerVR vendor corrupts every HWUI frame
+# (streaks, wedges, missing toolbars/search bar/clock). Samsung, Google, etc. fall to
+# GrGLVendor::kOther and are fine. We keep the real GL_VENDOR for apps and only make
+# Skia's own comparison literals unmatchable, so Skia stays on its generic path.
 SKIA_FILES = ["system/lib64/libhwui.so", "system/lib/libhwui.so", "system/bin/surfaceflinger"]
-_SKIA_ARM = re.compile(rb"(?<=\x00)ARM\x00")      # standalone, not "gl_LastFragColorARM"
-_SKIA_ARM_NEUTRAL = b"ARm\x00"
+# vendor literal -> neutralized (same length; last letter's case flipped so strcmp fails).
+_SKIA_VENDORS = {b"ARM": b"ARm",                                   # not "gl_LastFragColorARM"
+                 b"Qualcomm": b"QualcomM",
+                 b"Imagination Technologies": b"Imagination TechnologieS"}
 
 
-def neutralize_skia_arm_vendor(data):
-    """Return data with Skia's standalone "ARM" vendor literal made unmatchable.
+def neutralize_skia_vendors(data):
+    """Make Skia's GL_VENDOR literals that trigger client-side buffers unmatchable.
 
-    Returns None when the literal is absent, raises if it is ambiguous."""
-    hits = [m.start() for m in _SKIA_ARM.finditer(data)]
-    if not hits:
-        return None
-    if len(hits) > 1:
-        raise RuntimeError(f"expected one standalone \"ARM\" literal, found {len(hits)}")
+    Returns (patched_bytes, [vendors_patched]). A vendor whose literal is absent is
+    skipped; an ambiguous (multiple standalone) literal raises."""
     patched = bytearray(data)
-    patched[hits[0]:hits[0] + 4] = _SKIA_ARM_NEUTRAL
-    return bytes(patched)
+    done = []
+    for vendor, neutral in _SKIA_VENDORS.items():
+        assert len(vendor) == len(neutral)
+        pattern = re.compile(rb"(?<=\x00)" + re.escape(vendor) + rb"\x00")
+        hits = [m.start() for m in pattern.finditer(bytes(patched))]
+        if not hits:
+            continue
+        if len(hits) > 1:
+            raise RuntimeError(f"expected one standalone {vendor!r} literal, found {len(hits)}")
+        patched[hits[0]:hits[0] + len(vendor)] = neutral
+        done.append(vendor.decode())
+    return bytes(patched), done
 
 
 class _AngleLayout(NamedTuple):

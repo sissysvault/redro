@@ -1096,23 +1096,24 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 _stage_file(ctx, dest, f.read(), 0o644)
             copied.append(dest)
             print("    + /system/app/RedroGmsAdId (non-GMS Advertising ID provider)")
-        # gl-spoof reports GL_VENDOR "ARM"; keep Skia (HWUI, SurfaceFlinger) from
-        # treating ANGLE-on-SwiftShader as a Mali driver, which corrupts rendering.
+        # gl-spoof reports GL_VENDOR "ARM"/"Qualcomm"/"Imagination Technologies"; keep
+        # Skia (HWUI, SurfaceFlinger) from treating ANGLE-on-SwiftShader as that driver
+        # and enabling client-side dynamic buffers, which corrupts rendering.
         if a.gl_spoof:
             for f in gles_profile.SKIA_FILES:
                 data, file_mode = cp_bytes(cid, f)
                 if data is None:
                     continue
                 try:
-                    patched = gles_profile.neutralize_skia_arm_vendor(data)
+                    patched, vendors = gles_profile.neutralize_skia_vendors(data)
                 except RuntimeError as e:
                     sys.exit(f"gl-spoof: /{f}: {e}")
-                if patched is None:
-                    print(f"    ! /{f}: no Skia \"ARM\" vendor literal; rendering may break with a spoofed ARM vendor")
+                if not vendors:
+                    print(f"    ! /{f}: no Skia GL_VENDOR literals found; rendering may break under a spoofed vendor")
                     continue
                 _stage_file(ctx, f, patched, file_mode)
                 copied.append(f)
-                print(f"    + /{f} (Skia keeps its generic GL path under a spoofed ARM vendor)")
+                print(f"    + /{f} (Skia generic GL path; neutralized {', '.join(vendors)})")
         # Redroid ships a setuid su in /system/xbin. Android 13+ bases keep that
         # directory closed to app UIDs; close it on bases where apps can traverse it.
         xbin = dir_mode(cid, "system/xbin")

@@ -40,7 +40,7 @@ def base_file(_cid, path):
     if path.startswith("system/etc/binfmt_misc/"):
         return BINFMT, 0o644
     if path in ("system/lib64/libhwui.so", "system/bin/surfaceflinger"):
-        return b"\x7fELF\x00vTexCoord2\x00ARM\x00free\x00", 0o644
+        return b"\x7fELF\x00vTexCoord2\x00ARM\x00Qualcomm\x00Imagination Technologies\x00free\x00", 0o644
     return b"\0", 0o644
 
 
@@ -118,10 +118,12 @@ class BaseImageTest(unittest.TestCase):
         self.assertFalse([f for f in staged["files"] if "ndk_translation" in f],
                          "no staged file may be named after the translator")
         self.assertIn("-XX:NativeBridge=libarm_compat_core.so", staged["zygote"])
-        # Skia must not classify the spoofed "ARM" GL vendor as a Mali driver.
+        # Skia must not classify the spoofed GL vendor (any of the three that trigger
+        # client-side buffers) as a real GPU driver.
         self.assertIn("system/lib64/libhwui.so", staged["files"])
         self.assertIn("system/bin/surfaceflinger", staged["files"])
-        self.assertNotIn(b"\x00ARM\x00", staged["hwui"])
+        for v in (b"\x00ARM\x00", b"\x00Qualcomm\x00", b"\x00Imagination Technologies\x00"):
+            self.assertNotIn(v, staged["hwui"])
         self.assertNotIn("ndk_translation", staged["binfmt"])
 
     def launch(self, extra=(), image=BASE_IMAGE, profile=PROFILE):
