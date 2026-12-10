@@ -42,6 +42,7 @@ NETWORK_CAPABILITIES_CREATOR = "Landroid/net/NetworkCapabilities$1;"
 NETWORK_INFO = "Landroid/net/NetworkInfo;"
 NETWORK_INFO_CREATOR = "Landroid/net/NetworkInfo$1;"
 CONNECTIVITY_MANAGER = "Landroid/net/ConnectivityManager;"
+LINK_PROPERTIES = "Landroid/net/LinkProperties;"
 
 WIFI_JAR = "system/apex/com.android.wifi/javalib/framework-wifi.jar"
 CONNECTIVITY_JAR = "system/apex/com.android.tethering/javalib/framework-connectivity.jar"
@@ -553,6 +554,30 @@ def patch_connectivity_manager_smali(path):
     path.write_text(text)
 
 
+# A phone's Wi-Fi link is wlan0, not Docker's eth0. ConnectivityManager.getLinkProperties
+# (and NetworkCapabilities' transport info) read this; apps that cross-check the active
+# network's interface name then see wlan0. Only the eth0 name is swapped, so stacked or
+# other links keep their real names. (NetworkInterface.getNetworkInterfaces() still shows
+# eth0 -- that lives in the ART module and needs the real OS rename, left out by choice.)
+LP_IFACE = f"""    invoke-direct {{p0}}, {LINK_PROPERTIES}->redroOriginal_getInterfaceName()Ljava/lang/String;
+    move-result-object v0
+    const-string v1, "eth0"
+    invoke-virtual {{v1, v0}}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-eqz v1, :redro_keep
+    const-string v0, "wlan0"
+    :redro_keep
+    return-object v0
+"""
+
+
+def patch_link_properties_smali(path):
+    text = path.read_text()
+    text = wrap(text, LINK_PROPERTIES, "getInterfaceName()Ljava/lang/String;",
+                "redroWifiSsid", LP_IFACE)
+    path.write_text(text)
+
+
 def _smali_path(descriptor):
     return descriptor[1:-1] + ".smali"
 
@@ -567,6 +592,7 @@ CONNECTIVITY_PATCHES = {
     NETWORK_INFO: patch_network_info_smali,
     NETWORK_INFO_CREATOR: patch_ni_creator_smali,
     CONNECTIVITY_MANAGER: patch_connectivity_manager_smali,
+    LINK_PROPERTIES: patch_link_properties_smali,
 }
 
 
