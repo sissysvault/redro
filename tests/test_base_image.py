@@ -95,13 +95,18 @@ class BaseImageTest(unittest.TestCase):
             patch("sys.argv", ["redroid_identity.py", "base", "--tag", "redro-base:test"]),
             patch.object(redro, "extract", return_value=PROPS),
             patch.object(redro.abi_framework, "patch_framework_jar") as framework,
+            patch.object(redro.abi_framework, "patch_jar") as apex_patch,
             patch.object(redro.subprocess, "run", side_effect=docker),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             redro.main()
         self.assertEqual(framework.call_args.kwargs, {
             "api": 34, "architecture": True, "display": True, "camera": True, "memory": True,
-            "widevine": True, "system_server_root_group": True})
+            "widevine": True, "telephony": True, "system_server_root_group": True})
+        # --connectivity patches the Wi-Fi and Connectivity APEX jars once, in the base.
+        self.assertEqual(apex_patch.call_count, 2)
+        self.assertIn(redro.network_profile.WIFI_JAR, staged["files"])
+        self.assertIn(redro.network_profile.CONNECTIVITY_JAR, staged["files"])
         self.assertIn(f'LABEL {redro.BASE_LABEL}="34"', staged["dockerfile"])
         # Anything specific to a device would be shared by every container of the image.
         self.assertFalse({path for path in staged["files"] if path.endswith("build.prop")})

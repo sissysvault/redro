@@ -165,6 +165,7 @@ class ProfileCatalogTest(unittest.TestCase):
                     "camera": True,
                     "memory": ram_mib(profile) is not None,
                     "widevine": False,
+                    "telephony": False,
                     "system_server_root_group": False,
                 })
 
