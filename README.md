@@ -307,6 +307,11 @@ same x86 container and avoiding special hardware:
   stock Redroid 15 image names `libnb.so` but ships no ARM translator, so
   Android 15 builds keep the hidden properties and load no bridge; ARM-only
   apps need a base that includes one.
+- [ ] **Widevine DRM device ID** — stock Redroid ships only the ClearKey DRM
+  plugin, so `new MediaDrm(WIDEVINE_UUID)` fails and apps cannot read a
+  `deviceUniqueId`; every real phone has Widevine. Report a Widevine plugin
+  whose `deviceUniqueId` property is unique and stable per guest, with the
+  security level, vendor and version properties a phone reports.
 - [ ] **Native bridge mappings** — an ARM app's `/proc/self/maps` still lists
   `libndk_translation.so` and the ARM libraries under `/system/lib64/arm64`
   and `/system/bin/arm64`. Hiding them requires filtering map reads in app
