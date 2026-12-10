@@ -352,10 +352,31 @@ same x86 container and avoiding special hardware:
   from its name, which init copies to `ro.serialno`. On the Android 14 Galaxy
   S24 Ultra guest, two serials gave different IDs and a reboot with the first
   serial gave the same ID again.
-- [ ] **Native bridge mappings** — an ARM app's `/proc/self/maps` still lists
-  `libndk_translation.so` and the ARM libraries under `/system/lib64/arm64`
-  and `/system/bin/arm64`. Hiding them requires filtering map reads in app
-  processes.
+- [x] **Seed-derived per-instance identifiers** — `build`/`run` take `--seed`,
+  and `seed_identity.py` expands it with HKDF-SHA256 under a distinct label per
+  field (serial, `ANDROID_ID`, SSAID userkey, GAID, App Set ID, Firebase IID,
+  MAC) so one seed reproduces the identity byte-for-byte and two seeds collide on
+  nothing. The seed overrides the serial — which cascades into the Widevine
+  `deviceUniqueId` — and seeds SettingsProvider's SSAID userkey so every app's
+  `ANDROID_ID` is a function of the seed. On the VPS, a booted instance's
+  `ro.serialno` matched the seed-derived value. GAID / App Set ID / Firebase IID
+  are owned by GMS or the app at runtime; the seed values are derived for when
+  such a profile exists.
+- [x] **Determinism / anti-tell audit gate** — `audit <profile> --name C --seed S`
+  dumps a booted instance's app-visible surfaces (getprop, `/proc/cpuinfo`, an
+  app's `/proc/<pid>/maps`, `uname`, `ro.serialno`) and asserts the seed identity
+  holds and no container/emulator token leaks, exiting non-zero on any failure.
+  Verified on the VPS: 9/9 checks pass on a seeded Galaxy S23 FE instance.
+- [x] **Native bridge mappings** — the base build stages a neutrally-named copy
+  of the translator (`libarm_compat_core.so`) plus renamed proxies and points
+  the zygote's `-XX:NativeBridge` flag at it, so an ARM app's `/proc/self/maps`
+  names no `libndk_translation` / `houdini` string while `libarm_compat_core.so`
+  is mapped and `uname -m` stays `aarch64`. The DT_SONAME is kept so proxies and
+  the ARM-exec runner still resolve the translator by soname; only library
+  file-name strings change, never an exported symbol. Verified on the VPS (0
+  translator tells in a booted app's maps). `/proc/sys/fs/binfmt_misc` is
+  host-global, so the ARM-exec interpreter path only turns neutral on a host
+  without a prior redroid registration.
 - [x] **Brand build users and hosts** — `ro.build.user` and `ro.build.host`
   follow stock firmware formats for all 20 catalog brands, and
   Samsung's `ro.build.display.id` is `<build id>.<incremental>`. Hosts are
