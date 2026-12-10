@@ -362,9 +362,12 @@ same x86 container and avoiding special hardware:
   is the seed-derived value. Boot-verified on the VPS: two instances with the
   same seed (fresh data each) reported the identical `ro.serialno` and
   `ANDROID_ID` equal to the derived values, and a different seed differed on
-  both. GAID / App Set ID / Firebase IID are owned by GMS or the app at runtime,
-  and MAC applies only once a network profile exists; the seed values are derived
-  for when they do.
+  both. GAID and App Set ID are provided exclusively by Google Play Services and
+  the Firebase installation ID is minted inside each app's own SDK, so a non-GMS
+  AOSP guest exposes no OS surface to write them to — they are derived from the
+  seed (so the single-seed contract already covers them) but cannot be enforced
+  without GMS, which is out of scope. MAC likewise applies only once a network
+  profile assigns interfaces, and modern Android hides interface MACs from apps.
 - [x] **Determinism / anti-tell audit gate** — `audit <profile> --name C --seed S
   [--probe app.apk]` (re)launches the probe and dumps every app-visible surface
   (getprop, `/proc/cpuinfo`, an app's `/proc/<pid>/maps`, `uname`, the HAL list
