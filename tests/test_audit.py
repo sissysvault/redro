@@ -41,12 +41,14 @@ def _good_report(serial):
     return {
         "gles": {"vendor": "Qualcomm", "renderer": "Adreno (TM) 750", "version": "OpenGL ES 3.2"},
         "sensor_count": 7,
-        "widevine": {"systemId": "4321", "device_unique_id": wv_id, "securityLevel": "L1"},
+        "widevine": {"vendor": "Google", "systemId": "4321", "device_unique_id": wv_id,
+                     "securityLevel": "L1", "description": "Widevine CDM"},
     }
 
 
 def guest(report=None, serial=None, arch="aarch64", props="ro.product.model=Pixel 8 Pro\n",
-          cpuinfo="CPU part\t: 0xd05\n", hal="android.hardware.health@2.1::IHealth/default\n",
+          cpuinfo="CPU part\t: 0xd05\n", version="Linux version 5.15.0-android13\n",
+          sensors="Sensor 0: Accelerometer\n", hal="android.hardware.health@2.1::IHealth/default\n",
           aid=None, maps=None, pid="2055"):
     serial = serial or seed_identity.serialno(SEED)
     aid = seed_identity.android_id(SEED) if aid is None else aid
@@ -63,6 +65,8 @@ def guest(report=None, serial=None, arch="aarch64", props="ro.product.model=Pixe
         elif "ro.serialno" in tail: out = serial + "\n"
         elif "uname" in tail: out = arch + "\n"
         elif "/proc/cpuinfo" in tail: out = cpuinfo
+        elif "/proc/version" in tail: out = version
+        elif "dumpsys sensorservice" in tail: out = sensors
         elif tail.rstrip().endswith("getprop"): out = props
         elif tail.startswith("lshal") or " lshal" in tail: out = hal
         elif "settings get secure android_id" in tail: out = aid + "\n"
@@ -97,7 +101,8 @@ class AuditGate(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("audit passed", text)
         # the heavy surfaces are actually asserted, not skipped
-        for surface in ("GL strings", "sensor list", "Widevine deviceUniqueId", "HAL list", "coherence invariants"):
+        for surface in ("GL strings", "sensor list", "sensor service", "Widevine deviceUniqueId",
+                        "Widevine CDM props", "HAL list", "/proc/version", "coherence invariants"):
             self.assertIn(surface, text)
 
     def test_serial_mismatch_fails(self):

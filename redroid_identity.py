@@ -1396,11 +1396,15 @@ def audit_surfaces(c, p, seed, app, probe=None):
     check("getprop (app UID) free of emulator tells", not _tells(props), ",".join(_tells(props)))
     check("no app-visible ro.redro.* properties", "ro.redro." not in props)
 
-    cpuinfo = _guest(c, "cat", "/proc/cpuinfo", app_uid=True)
-    check("/proc/cpuinfo free of emulator tells", not _tells(cpuinfo), ",".join(_tells(cpuinfo)))
+    for proc in ("/proc/cpuinfo", "/proc/version"):
+        text = _guest(c, "cat", proc, app_uid=True)
+        check(f"{proc} free of emulator tells", not _tells(text), ",".join(_tells(text)))
 
     hal = _guest(c, "lshal", "--neat", "-i") or _guest(c, "lshal")
     check("HAL list free of emulator tells", not _tells(hal), ",".join(_tells(hal)))
+
+    sensors = _guest(c, "dumpsys", "sensorservice")
+    check("sensor service free of emulator tells", not _tells(sensors), ",".join(_tells(sensors)))
 
     aid = _guest(c, "settings", "get", "secure", "android_id").strip()
     if seed:
@@ -1455,6 +1459,11 @@ def audit_surfaces(c, p, seed, app, probe=None):
 
     wv = report.get("widevine", {}) or {}
     check("Widevine identity present", bool(wv.get("systemId")) and bool(wv.get("device_unique_id")))
+    check("Widevine CDM props coherent (Google vendor + security level)",
+          wv.get("vendor") == "Google" and bool(wv.get("securityLevel")),
+          f"vendor={wv.get('vendor')} level={wv.get('securityLevel')}")
+    wv_text = " ".join(str(v) for v in wv.values())
+    check("Widevine props free of emulator tells", not _tells(wv_text), ",".join(_tells(wv_text)))
     if seed and serial:
         salt = runtime_profile.widevine_salt(p)
         want_id = hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
