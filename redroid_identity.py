@@ -39,6 +39,7 @@ from camera_profile import camera_ids_for_profile
 from display_profile import refresh_rate_bits
 import memory_profile
 import drm_profile
+import seed_identity
 import runtime_profile
 from memory_profile import ram_mib
 
@@ -402,6 +403,32 @@ def gen_serial(p, instance=""):
     for _ in range(12):
         s += alnum[n % len(alnum)]; n //= len(alnum)
     return s
+
+def apply_seed(a, p):
+    """When --seed is given, derive per-instance identifiers from it alone, so
+    the same seed reproduces the same identity and two seeds never collide. The
+    serial cascades into the patched Widevine deviceUniqueId."""
+    seed = a.__dict__.get("seed")
+    if not seed:
+        return
+    p["serialno"] = seed_identity.serialno(seed)
+
+def seed_ssaid(data, seed):
+    """Seed SettingsProvider's per-user SSAID key so every app's ANDROID_ID is a
+    deterministic function of the seed. Written before first boot; best-effort,
+    since an existing /data already carries its own key."""
+    path = os.path.join(data, seed_identity.SSAID_PATH)
+    if os.path.exists(path):
+        print(f"[!] seed : {path} exists, leaving ANDROID_ID key as-is")
+        return
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(seed_identity.ssaid_xml(seed))
+        os.chmod(path, 0o600)
+        print(f"[*] seed : ANDROID_ID key seeded in {seed_identity.SSAID_PATH}")
+    except OSError as e:
+        print(f"[!] seed : could not seed ANDROID_ID key ({e})")
 
 GPU_BY_CHIP = {
     "tensor g3": "Immortalis-G715", "tensor g2": "Mali-G710",
@@ -815,6 +842,7 @@ def cmd_build(a):
             sys.exit(f"No default redroid image for SDK {profile_sdk}. "
                      f"Use --base with an SDK {profile_sdk} image.")
         a.base = f"redroid/redroid:{release}-latest"
+    apply_seed(a, p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p)
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
@@ -1276,6 +1304,7 @@ def apply_profile(a, p, cid, image):
 def cmd_run(a):
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
+    apply_seed(a, p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p, name)
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
@@ -1331,6 +1360,8 @@ def cmd_run(a):
             sys.exit(f"Profile storage preparation failed: {e}")
     else:
         os.makedirs(data, exist_ok=True)
+    if a.__dict__.get("seed"):
+        seed_ssaid(data, a.seed)
     w = int(p.get("width") or 720)
     h = int(p.get("height") or 1280)
     dpi = p.get("dpi") or 320
@@ -1422,6 +1453,7 @@ def main():
         if n == "build":
             s.add_argument("--base", help="base Docker image (defaults to redroid for the profile's SDK)")
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
+            s.add_argument("--seed", help="derive per-instance identifiers (serial, Widevine id, ANDROID_ID) from this seed")
             add_layer_flags(s)
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
@@ -1430,6 +1462,7 @@ def main():
             s.add_argument("--disp-rename", action="store_true",
                            help="pass androidboot.display_* for older renamed images without a build label")
             s.add_argument("--force", action="store_true", help="launch a profile whose SDK differs from the base image's")
+            s.add_argument("--seed", help="derive per-instance identifiers (serial, Widevine id, ANDROID_ID) from this seed")
             add_layer_flags(s, image_flags=False)
         s.set_defaults(fn=fn)
     a = ap.parse_args(); a.fn(a)
