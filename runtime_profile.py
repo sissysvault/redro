@@ -24,6 +24,8 @@ DEADLINE_NS = PREFIX + "display.deadline_ns"
 CAMERA_IDS = PREFIX + "camera.ids"
 MEMORY_BYTES = PREFIX + "memory.bytes"
 WIDEVINE_SALT = PREFIX + "widevine.salt"            # empty = Widevine identity off
+WIDEVINE_DEVICE_ID = PREFIX + "widevine.deviceid"   # empty = derive from salt+serial
+GAID = PREFIX + "gaid"                              # pinned advertising id (--identity)
 WIDEVINE_SYSTEM_ID = PREFIX + "widevine.system_id"
 
 # name -> (smali type, property, loader kind)
@@ -35,6 +37,9 @@ FIELDS = {
     "redroMemBytes": ("J", MEMORY_BYTES, "long"),
     "redroWidevineSalt": ("Ljava/lang/String;", WIDEVINE_SALT, "string"),
     "redroWidevineSystemId": ("Ljava/lang/String;", WIDEVINE_SYSTEM_ID, "string"),
+    # --identity override: a pinned Widevine deviceUniqueId (hex); empty = compute
+    # SHA-256(salt + ":" + serial) from the (possibly overridden) serial instead.
+    "redroWidevineDeviceId": ("Ljava/lang/String;", WIDEVINE_DEVICE_ID, "string"),
     # network_profile: empty tel.numeric / wifi.ssid = that layer off
     "redroTelNumeric": ("Ljava/lang/String;", PREFIX + "tel.numeric", "string"),
     "redroTelName": ("Ljava/lang/String;", PREFIX + "tel.name", "string"),

@@ -153,6 +153,89 @@ def ssaid_xml(seed):
     )
 
 
+import re as _re
+
+# --identity fields and how each is validated. Any omitted field falls back to
+# the seed derivation, so an identity file may pin only the values that matter.
+_IDENTITY_VALIDATORS = {
+    "serialno": (r"[0-9A-Za-z]{1,32}", "1-32 alphanumeric chars"),
+    "android_id": (r"[0-9a-fA-F]{16}", "16 hex digits"),
+    "ssaid_userkey": (r"([0-9a-fA-F]{2})+", "an even number of hex digits"),
+    "gaid": (r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "a UUID"),
+    "mac_wlan0": (r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}", "aa:bb:cc:dd:ee:ff"),
+    "mac_eth0": (r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}", "aa:bb:cc:dd:ee:ff"),
+    "widevine_device_id": (r"[0-9a-fA-F]{64}", "32 bytes (64 hex digits)"),
+}
+
+
+def load_identity(path):
+    """Parse an --identity JSON file into a validated {field: value} override map.
+
+    Unknown keys and badly-formatted values are rejected; omitted fields are left
+    out so the caller falls back to seed derivation for them."""
+    import json
+    with open(path) as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise ValueError("--identity file must be a JSON object")
+    out = {}
+    for key, value in data.items():
+        if key not in _IDENTITY_VALIDATORS:
+            raise ValueError(f"--identity: unknown field {key!r} "
+                             f"(allowed: {', '.join(sorted(_IDENTITY_VALIDATORS))})")
+        if value in (None, ""):
+            continue
+        pattern, shape = _IDENTITY_VALIDATORS[key]
+        if not isinstance(value, str) or not _re.fullmatch(pattern, value):
+            raise ValueError(f"--identity: {key} must be {shape}, got {value!r}")
+        out[key] = value.lower() if key != "serialno" else value
+    return out
+
+
+class Identity:
+    """Resolves each per-instance identifier: an --identity override when present,
+    otherwise the deterministic --seed derivation. One object serves a whole run."""
+
+    def __init__(self, seed, overrides=None):
+        self.seed = seed
+        self._o = overrides or {}
+
+    def active(self):
+        """True when any identifier is pinned here (a seed or any override)."""
+        return bool(self.seed or self._o)
+
+    def pinned(self, field):
+        """The exact override for `field` if the identity file set it, else None."""
+        return self._o.get(field)
+
+    # Each getter returns the pinned override, else the seed derivation, else None
+    # (no seed and no override -> leave the profile/device default in place).
+    def serialno(self):
+        return self._o.get("serialno") or (serialno(self.seed) if self.seed else None)
+
+    def android_id(self):
+        return self._o.get("android_id") or (android_id(self.seed) if self.seed else None)
+
+    def ssaid_userkey(self):
+        return self._o.get("ssaid_userkey") or (ssaid_userkey(self.seed) if self.seed else None)
+
+    def mac_address(self, iface):
+        return self._o.get(f"mac_{iface}") or (mac_address(self.seed, iface) if self.seed else None)
+
+    def gaid(self):
+        # Decoupled from the serial when pinned; else the serial-derived default
+        # the on-device stub reproduces. None only when neither is available.
+        if self._o.get("gaid"):
+            return self._o["gaid"]
+        serial = self.serialno()
+        return gaid_from_serial(serial) if serial else None
+
+    def widevine_device_id(self):
+        # Only a pinned value; otherwise None => the device computes
+        # SHA-256(salt + ":" + serial) from the (possibly overridden) serial itself.
+        return self._o.get("widevine_device_id")
+
+
 def identifiers(seed, *, interfaces=()):
     """The whole seed-derived identity as a flat dict (for the audit gate)."""
     ids = {

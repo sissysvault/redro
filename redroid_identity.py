@@ -406,14 +406,27 @@ def gen_serial(p, instance=""):
         s += alnum[n % len(alnum)]; n //= len(alnum)
     return s
 
+def identity_of(a):
+    """The Identity resolver for this invocation: --identity overrides pin exact
+    per-instance IDs, any omitted field falls back to --seed derivation. The
+    --identity file is parsed once and cached back onto `a`."""
+    overrides = a.__dict__.get("identity")
+    if isinstance(overrides, str):
+        try:
+            overrides = seed_identity.load_identity(overrides)
+        except (OSError, ValueError) as e:
+            sys.exit(f"--identity: {e}")
+        a.identity = overrides
+    return seed_identity.Identity(a.__dict__.get("seed"), overrides or {})
+
+
 def apply_seed(a, p):
-    """When --seed is given, derive per-instance identifiers from it alone, so
-    the same seed reproduces the same identity and two seeds never collide. The
-    serial cascades into the patched Widevine deviceUniqueId."""
-    seed = a.__dict__.get("seed")
-    if not seed:
-        return
-    p["serialno"] = seed_identity.serialno(seed)
+    """Pin per-instance identifiers: an --identity override when given, else a
+    --seed derivation (reproducible, collision-free). The serial cascades into the
+    patched Widevine deviceUniqueId and the GAID stub unless those are pinned too."""
+    serial = identity_of(a).serialno()
+    if serial:
+        p["serialno"] = serial
 
 def apply_network(a, p, instance):
     """--connectivity: pick the SIM carrier for the egress IP's country (or --country)
@@ -431,6 +444,9 @@ def apply_network(a, p, instance):
         p["network"] = network_profile.values(seed, country)
     except ValueError as e:
         sys.exit(f"--connectivity: {e}. Pass --country with one of them.")
+    mac_wlan0 = identity_of(a).pinned("mac_wlan0")
+    if mac_wlan0:
+        p["network"]["mac"] = mac_wlan0
     v = p["network"]
     print(f"[*] network : {v['operator_name']} ({v['operator_numeric']}, {v['country']}), "
           f"Wi-Fi {v['ssid']} {v['frequency']} MHz {v['rssi']} dBm")
@@ -439,20 +455,26 @@ SEED_SCRIPT = "system/bin/redro_seed_ids.sh"
 SEED_RC = "system/etc/init/zz_redro_seed.rc"
 
 
-def seed_boot_files(seed):
+def seed_boot_files(ident):
     """A boot-completed setter for identifiers that only exist once the frameworks
     are up. ANDROID_ID is a plain secure setting on these bases (not the SSAID
     key), writable with `settings put`; init runs the script once boot completes.
-    The value is baked in (the overlay is rendered per run), and both files are
-    root-only so apps cannot read the value or see that it was injected."""
-    aid = seed_identity.android_id(seed)
-    mac = seed_identity.mac_address(seed, "eth0")
-    # $1 = ANDROID_ID, $2 = eth0 MAC. Both run once frameworks/net are up.
-    script = ('#!/system/bin/sh\n'
-              '/system/bin/settings put secure android_id "$1"\n'
-              '/system/bin/ip link set eth0 address "$2" 2>/dev/null\n')
+    Each value is pinned via --identity or derived from --seed; a line is emitted
+    only for the values that are available. Both files are root-only so apps cannot
+    read the value or see that it was injected. Returns (None, None) if nothing to set."""
+    aid = ident.android_id()
+    mac = ident.mac_address("eth0")
+    cmds = []
+    if aid:
+        cmds.append('/system/bin/settings put secure android_id "$1"')
+    if mac:
+        cmds.append('/system/bin/ip link set eth0 address "$2" 2>/dev/null')
+    if not cmds:
+        return None, None
+    # $1 = ANDROID_ID, $2 = eth0 MAC; each line present only if that value is set.
+    script = "#!/system/bin/sh\n" + "\n".join(cmds) + "\n"
     rc = ("on property:sys.boot_completed=1\n"
-          f"    exec_background - root shell -- /{SEED_SCRIPT} {aid} {mac}\n")
+          f'    exec_background - root shell -- /{SEED_SCRIPT} "{aid or ""}" "{mac or ""}"\n')
     return script, rc
 
 GPU_BY_CHIP = {
@@ -1030,6 +1052,13 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             camera_ids=camera_ids_for_profile(p) if a.camera_spoof else None,
             ram_mib=profile_ram, widevine_profile=p if a.widevine else None,
             network=network_profile.properties(p["network"]) if p.get("network") else None)
+        # --identity override props read on-device: the Widevine patch returns a
+        # pinned deviceUniqueId directly; GAID is programmed for a GMS integration.
+        ident = identity_of(a)
+        if ident.widevine_device_id():
+            props[runtime_profile.WIDEVINE_DEVICE_ID] = ident.widevine_device_id()
+        if ident.pinned("gaid"):
+            props[runtime_profile.GAID] = ident.pinned("gaid")
         write_ctx_file(ctx, runtime_profile.RC, runtime_profile.rc(props), runtime_profile.RC_MODE)
         copied.append(runtime_profile.RC)
         print(f"    + /{runtime_profile.RC} ({len(props)} hidden profile values)")
@@ -1038,12 +1067,14 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 write_ctx_file(ctx, path, content, file_mode)
                 copied.append(path)
             print(f"    + telephony features and gsm.* properties ({p['network']['operator_name']})")
-        if a.__dict__.get("seed"):
-            script, rc = seed_boot_files(a.seed)
-            write_ctx_file(ctx, SEED_SCRIPT, script, 0o755)
-            write_ctx_file(ctx, SEED_RC, rc, 0o600)
-            copied += [SEED_SCRIPT, SEED_RC]
-            print(f"    + /{SEED_RC} (seeds ANDROID_ID at boot)")
+        ident = identity_of(a)
+        if ident.active():
+            script, rc = seed_boot_files(ident)
+            if script:
+                write_ctx_file(ctx, SEED_SCRIPT, script, 0o755)
+                write_ctx_file(ctx, SEED_RC, rc, 0o600)
+                copied += [SEED_SCRIPT, SEED_RC]
+                print(f"    + /{SEED_RC} (sets ANDROID_ID / eth0 MAC at boot)")
     if machinery:
         everything = mode == "base"
         framework, file_mode = cp_bytes(cid, "system/framework/framework.jar")
@@ -1464,7 +1495,7 @@ def _tells(text):
     return sorted({t for t in EMULATOR_TOKENS if t in (text or "")})
 
 
-def audit_surfaces(c, p, seed, app, probe=None):
+def audit_surfaces(c, p, ident, app, probe=None):
     """Collect an instance's app-visible surfaces and return a list of
     (ok, name, detail) checks. Split out so tests can drive it with a stub
     guest. The probe is (re)launched to read API-only surfaces (GL strings,
@@ -1477,8 +1508,8 @@ def audit_surfaces(c, p, seed, app, probe=None):
 
     # --- shell surfaces (getprop, /proc, uname, HAL list, ANDROID_ID) ---
     serial = _guest(c, "getprop", "ro.serialno").strip()
-    if seed:
-        want = seed_identity.serialno(seed)
+    if ident.serialno():
+        want = ident.serialno()
         check("ro.serialno is seed-derived", serial == want, f"{serial!r} vs {want!r}")
 
     arch = _guest(c, "uname", "-m", app_uid=True).strip()
@@ -1510,15 +1541,15 @@ def audit_surfaces(c, p, seed, app, probe=None):
           ",".join(arm_entries + _tells(binfmt)))
 
     aid = _guest(c, "settings", "get", "secure", "android_id").strip()
-    if seed:
-        want_aid = seed_identity.android_id(seed)
+    if ident.android_id():
+        want_aid = ident.android_id()
         check("ANDROID_ID is seed-derived", aid == want_aid, f"{aid} vs {want_aid}")
     else:
         check("ANDROID_ID present", bool(aid) and aid.lower() not in ("null", "9774d56d682e549c"), aid)
 
-    if seed:
+    if ident.mac_address("eth0"):
         mac = _guest(c, "cat", "/sys/class/net/eth0/address").strip()
-        want_mac = seed_identity.mac_address(seed, "eth0")
+        want_mac = ident.mac_address("eth0")
         check("eth0 MAC is seed-derived", mac == want_mac, f"{mac} vs {want_mac}")
 
     # --- app-API surfaces via the probe ---
@@ -1580,11 +1611,14 @@ def audit_surfaces(c, p, seed, app, probe=None):
           f"vendor={wv.get('vendor')} level={wv.get('securityLevel')}")
     wv_text = " ".join(str(v) for v in wv.values())
     check("Widevine props free of emulator tells", not _tells(wv_text), ",".join(_tells(wv_text)))
-    if seed and serial:
+    if ident.active() and serial:
         salt = runtime_profile.widevine_salt(p)
-        want_id = hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
+        want_id = ident.widevine_device_id() or hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
         check("Widevine deviceUniqueId is seed-derived",
               wv.get("device_unique_id") == want_id, f"{wv.get('device_unique_id')} vs {want_id}")
+        # The benchmark GAID stub (an app) derives from ro.serialno; it cannot read
+        # the hidden ro.redro.gaid, so a pinned gaid is recorded there for a
+        # privileged GMS integration but the stub still mirrors the serial.
         want_gaid = seed_identity.gaid_from_serial(serial)
         check("Advertising ID (GAID) is seed-derived (non-GMS stub)",
               report.get("advertising_id") == want_gaid, f"{report.get('advertising_id')} vs {want_gaid}")
@@ -1596,7 +1630,7 @@ def cmd_audit(a):
     assert the seed identity holds, coherence invariants hold, and no
     container/emulator tell leaks."""
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
-    results = audit_surfaces(a.name, p, a.seed, a.app, probe=a.__dict__.get("probe"))
+    results = audit_surfaces(a.name, p, identity_of(a), a.app, probe=a.__dict__.get("probe"))
     print(f"[*] audit {a.name} ({p['marketname']}" + (f", seed={a.seed}" if a.seed else "") + ")")
     for ok, name, detail in results:
         print(f"    {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail and not ok else ""))
@@ -1756,6 +1790,7 @@ def main():
     s.add_argument("--random", action="store_true")
     s.add_argument("--name", required=True, help="running container to inspect")
     s.add_argument("--seed", help="seed the instance was launched with (checks derived identifiers)")
+    s.add_argument("--identity", help="identity file the instance was launched with (checks pinned identifiers)")
     s.add_argument("--app", default="dev.redro.profileprobe", help="probe app package whose API surfaces and /proc/<pid>/maps are checked")
     s.add_argument("--probe", help="probe APK to install before auditing (else assumed already installed)")
     s.set_defaults(fn=cmd_audit)
@@ -1770,6 +1805,8 @@ def main():
             s.add_argument("--base", help="base Docker image (defaults to redroid for the profile's SDK)")
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
             s.add_argument("--seed", help="derive per-instance identifiers (serial, Widevine id, ANDROID_ID) from this seed")
+            s.add_argument("--identity", help="JSON file pinning exact per-instance IDs (serialno, android_id, "
+                           "ssaid_userkey, gaid, mac_wlan0, mac_eth0, widevine_device_id); omitted fields use --seed")
             add_layer_flags(s)
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
@@ -1779,6 +1816,8 @@ def main():
                            help="pass androidboot.display_* for older renamed images without a build label")
             s.add_argument("--force", action="store_true", help="launch a profile whose SDK differs from the base image's")
             s.add_argument("--seed", help="derive per-instance identifiers (serial, Widevine id, ANDROID_ID) from this seed")
+            s.add_argument("--identity", help="JSON file pinning exact per-instance IDs (serialno, android_id, "
+                           "ssaid_userkey, gaid, mac_wlan0, mac_eth0, widevine_device_id); omitted fields use --seed")
             add_layer_flags(s, image_flags=False)
         s.set_defaults(fn=fn)
     a = ap.parse_args(); a.fn(a)

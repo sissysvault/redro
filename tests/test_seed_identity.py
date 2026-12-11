@@ -92,5 +92,48 @@ class SeedFormats(unittest.TestCase):
         self.assertIn('package="android"', xml)
 
 
+class IdentityOverrideTest(unittest.TestCase):
+    def _write(self, data):
+        import json, tempfile, os
+        fd, path = tempfile.mkstemp(suffix=".json")
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        self.addCleanup(os.remove, path)
+        return path
+
+    def test_overrides_pin_exact_values_and_omitted_fall_back_to_seed(self):
+        path = self._write({"serialno": "PINNED1234AB", "android_id": "0123456789ABCDEF",
+                            "mac_wlan0": "02:AA:BB:CC:DD:EE"})
+        ident = seed_identity.Identity("seed-1", seed_identity.load_identity(path))
+        self.assertEqual(ident.serialno(), "PINNED1234AB")           # pinned (case kept)
+        self.assertEqual(ident.android_id(), "0123456789abcdef")     # pinned (lowercased)
+        self.assertEqual(ident.mac_address("wlan0"), "02:aa:bb:cc:dd:ee")
+        # omitted fields derive from the seed, unchanged
+        self.assertEqual(ident.mac_address("eth0"), seed_identity.mac_address("seed-1", "eth0"))
+        self.assertEqual(ident.gaid(), seed_identity.gaid_from_serial("PINNED1234AB"))  # follows pinned serial
+
+    def test_pinned_gaid_decouples_from_serial(self):
+        g = "dd7340dd-dd77-418a-9b2b-4043a1b24912"
+        ident = seed_identity.Identity("seed-1", {"gaid": g})
+        self.assertEqual(ident.gaid(), g)
+        self.assertNotEqual(ident.gaid(), seed_identity.advertising_id("seed-1"))
+
+    def test_identity_without_seed_pins_only_given_fields(self):
+        ident = seed_identity.Identity(None, {"serialno": "ONLYSERIAL01"})
+        self.assertTrue(ident.active())
+        self.assertEqual(ident.serialno(), "ONLYSERIAL01")
+        self.assertIsNone(ident.android_id())          # not pinned, no seed -> no value
+        self.assertIsNone(ident.widevine_device_id())
+
+    def test_empty_identity_is_inactive(self):
+        self.assertFalse(seed_identity.Identity(None, {}).active())
+
+    def test_bad_fields_rejected(self):
+        for bad in ({"android_id": "xyz"}, {"gaid": "not-a-uuid"}, {"mac_eth0": "zz:zz"},
+                    {"unknown_field": "x"}, {"widevine_device_id": "abc"}):
+            with self.assertRaises(ValueError):
+                seed_identity.load_identity(self._write(bad))
+
+
 if __name__ == "__main__":
     unittest.main()

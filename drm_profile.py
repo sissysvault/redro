@@ -172,8 +172,47 @@ def patch_media_drm_smali(path, api):
     return v0
 .end method
 
+.method private static redroHexBytes({_STRING})[B
+    .registers 8
+    invoke-virtual {{p0}}, {_STRING}->length()I
+    move-result v0
+    div-int/lit8 v0, v0, 0x2
+    new-array v1, v0, [B
+    const/4 v2, 0x0
+    :redro_hex_loop
+    if-ge v2, v0, :redro_hex_end
+    mul-int/lit8 v3, v2, 0x2
+    invoke-virtual {{p0, v3}}, {_STRING}->charAt(I)C
+    move-result v4
+    const/16 v5, 0x10
+    invoke-static {{v4, v5}}, Ljava/lang/Character;->digit(II)I
+    move-result v4
+    shl-int/lit8 v4, v4, 0x4
+    add-int/lit8 v3, v3, 0x1
+    invoke-virtual {{p0, v3}}, {_STRING}->charAt(I)C
+    move-result v6
+    invoke-static {{v6, v5}}, Ljava/lang/Character;->digit(II)I
+    move-result v6
+    or-int/2addr v4, v6
+    int-to-byte v4, v4
+    aput-byte v4, v1, v2
+    add-int/lit8 v2, v2, 0x1
+    goto :redro_hex_loop
+    :redro_hex_end
+    return-object v1
+.end method
+
 .method private static redroDeviceUniqueId()[B
     .registers 3
+    sget-object v0, {field("redroWidevineDeviceId")}
+    if-eqz v0, :redro_wv_compute
+    invoke-virtual {{v0}}, {_STRING}->isEmpty()Z
+    move-result v1
+    if-nez v1, :redro_wv_compute
+    invoke-static {{v0}}, {MEDIA_DRM}->redroHexBytes({_STRING})[B
+    move-result-object v0
+    return-object v0
+    :redro_wv_compute
     const-string v0, "ro.serialno"
     invoke-static {{v0}}, Landroid/os/SystemProperties;->get({_STRING}){_STRING}
     move-result-object v0
