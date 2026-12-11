@@ -106,7 +106,8 @@ class BaseImageTest(unittest.TestCase):
             redro.main()
         self.assertEqual(framework.call_args.kwargs, {
             "api": 34, "architecture": True, "display": True, "camera": True, "memory": True,
-            "widevine": True, "telephony": True, "system_server_root_group": True})
+            "widevine": True, "telephony": True, "system_server_root_group": True,
+            "screenshots": True})
         # --connectivity patches the Wi-Fi and Connectivity APEX jars once, in the base.
         self.assertEqual(apex_patch.call_count, 2)
         self.assertIn(redro.network_profile.WIFI_JAR, staged["files"])
@@ -251,6 +252,33 @@ class SystemPropertiesAbiPatchTest(unittest.TestCase):
         self.assertEqual(out.count(".method public static whitelist get("), 2)
         # ro.product.cpu.abi resolves to the 64-bit abi, not an x86 literal
         self.assertNotIn("x86", out)
+
+
+class WindowSecurePatchTest(unittest.TestCase):
+    SMALI = (".class public Landroid/view/Window;\n"
+             ".method public whitelist setFlags(II)V\n"
+             "    .registers 6\n    .param p1, \"flags\"    # I\n    .param p2, \"mask\"    # I\n"
+             "    invoke-virtual {p0}, Landroid/view/Window;->getAttributes()Landroid/view/WindowManager$LayoutParams;\n"
+             "    move-result-object v0\n    return-void\n.end method\n")
+
+    def test_flag_secure_bit_is_stripped_in_setflags(self):
+        # A real device honours FLAG_SECURE; stripping it lets automation screenshot
+        # secure screens. The bit (0x2000) must be cleared from flags and forced into
+        # the mask so the window can never end up secure.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "Window.smali")
+            path.write_text(self.SMALI)
+            redro.abi_framework.patch_window_secure_smali(path)
+            out = path.read_text()
+        self.assertIn("const/16 v0, 0x2000", out)
+        self.assertIn("and-int/2addr p1, v1", out)   # flags &= ~0x2000
+        self.assertIn("or-int/2addr p2, v0", out)     # mask |= 0x2000
+        # idempotent: re-applying does not double-inject
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "Window.smali")
+            path.write_text(out)
+            redro.abi_framework.patch_window_secure_smali(path)
+            self.assertEqual(path.read_text(), out)
 
 
 if __name__ == "__main__":

@@ -167,6 +167,7 @@ class ProfileCatalogTest(unittest.TestCase):
                     "widevine": False,
                     "telephony": False,
                     "system_server_root_group": False,
+                    "screenshots": True,
                 })
 
                 launch = ["redroid_identity.py", "run", str(index), "--from", str(CATALOG)]

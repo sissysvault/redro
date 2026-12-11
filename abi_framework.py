@@ -277,6 +277,26 @@ def patch_system_properties_smali(path):
     path.write_text(text)
 
 
+WINDOW = "Landroid/view/Window;"
+# A real device honors FLAG_SECURE (0x2000); stripping it lets QA/automation
+# screenshot and drive otherwise-secure screens (e.g. an app's login). It changes
+# nothing an app sends -- FLAG_SECURE is a local display flag only -- so it is
+# invisible to network / anti-fraud fingerprinting. Clear the bit in Window.setFlags
+# (which addFlags/setFlags both route through) so no window can mark itself secure.
+def patch_window_secure_smali(path):
+    text = path.read_text()
+    if "and-int/2addr p1, v1\n    or-int/2addr p2, v0" in text:
+        return
+    sig = re.search(r"(?m)^\.method public (?:[a-z-]+ )*setFlags\(II\)V$", text)
+    if not sig:
+        raise RuntimeError("Window.setFlags(II)V not found in framework.jar")
+    marker = '\n    .param p2, "mask"    # I\n'
+    ins = text.index(marker, sig.end()) + len(marker)
+    inject = ("\n    const/16 v0, 0x2000\n    not-int v1, v0\n"
+              "    and-int/2addr p1, v1\n    or-int/2addr p2, v0\n")
+    path.write_text(text[:ins] + inject + text[ins:])
+
+
 def _chain(*patchers):
     def apply(path):
         for patcher in patchers:
@@ -285,12 +305,17 @@ def _chain(*patchers):
 
 
 def patch_framework_jar(jar_path, api=33, *, architecture=True, display=False, camera=False,
-                        memory=False, widevine=False, telephony=False, system_server_root_group=False):
+                        memory=False, widevine=False, telephony=False, system_server_root_group=False,
+                        screenshots=False):
     """Apply the requested app-facing hooks in one framework rebuild.
 
     The display, camera, memory, Widevine and telephony hooks hold no profile values:
     zygote loads those at boot (runtime_profile), so one framework serves every profile."""
     pending = {}
+    if screenshots:
+        # Strip FLAG_SECURE from every window so QA/automation can screenshot and
+        # drive secure screens; profile-independent, so one framework serves every profile.
+        pending[WINDOW] = ("android/view/Window.smali", patch_window_secure_smali)
     loader = display or camera or memory or widevine or telephony
     build = [_patch_build_smali] if architecture else []
     zygote = [patch_zygote_init_smali] if system_server_root_group else []

@@ -1058,6 +1058,7 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 widevine=everything or a.widevine,
                 telephony=everything or a.connectivity,
                 system_server_root_group=bool(native_bridge),
+                screenshots=True,
             )
         except Exception as e:
             sys.exit(f"App profile framework patch failed: {e}")
