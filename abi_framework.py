@@ -103,9 +103,27 @@ BUILD_HELPER = r'''
     move-result v0
     if-eqz v0, :abi_profile_done
 
-    const-string v0, "os.arch"
-    const-string v1, "aarch64"
-    invoke-static {v0, v1}, Ljava/lang/System;->setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    # os.arch is backed by System.unchangeableProps, so System.setProperty is a
+    # no-op (os.arch stays the real x86 ISA -- reCAPTCHA reads it). From this
+    # platform hook, reflect that field (a plain Properties, no write guard) and
+    # set aarch64 in this app process only. Wrapped so a reflection failure (field
+    # renamed, hidden-API) can never crash an app -- it just leaves os.arch as-is.
+    :abi_arch_try_start
+    const-class v0, Ljava/lang/System;
+    const-string v1, "unchangeableProps"
+    invoke-virtual {v0, v1}, Ljava/lang/Class;->getDeclaredField(Ljava/lang/String;)Ljava/lang/reflect/Field;
+    move-result-object v0
+    const/4 v1, 0x1
+    invoke-virtual {v0, v1}, Ljava/lang/reflect/Field;->setAccessible(Z)V
+    const/4 v1, 0x0
+    invoke-virtual {v0, v1}, Ljava/lang/reflect/Field;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, Ljava/util/Properties;
+    const-string v1, "os.arch"
+    const-string v2, "aarch64"
+    invoke-virtual {v0, v1, v2}, Ljava/util/Properties;->setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;
+    :abi_arch_try_end
+    .catch Ljava/lang/Throwable; {:abi_arch_try_start .. :abi_arch_try_end} :abi_profile_done
     :abi_profile_done
     return-void
 .end method
