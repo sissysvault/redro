@@ -464,17 +464,28 @@ def seed_boot_files(ident):
     read the value or see that it was injected. Returns (None, None) if nothing to set."""
     aid = ident.android_id()
     mac = ident.mac_address("eth0")
+    gaid = ident.pinned("gaid")
     cmds = []
     if aid:
         cmds.append('/system/bin/settings put secure android_id "$1"')
     if mac:
         cmds.append('/system/bin/ip link set eth0 address "$2" 2>/dev/null')
+    if gaid:
+        # A pinned GAID goes into the GMS stub's own files dir (owned by its uid,
+        # 0400) -- the app-UID stub can read it but no other app can, and it is no
+        # app-visible prop. The stub prefers this file over its serial derivation.
+        cmds += ['G=/data/data/com.google.android.gms',
+                 '/system/bin/mkdir -p "$G/files" 2>/dev/null',
+                 'echo "$3" > "$G/files/redro_gaid" 2>/dev/null',
+                 'U=$(/system/bin/stat -c %u "$G" 2>/dev/null)',
+                 '[ -n "$U" ] && /system/bin/chown "$U:$U" "$G/files" "$G/files/redro_gaid" 2>/dev/null',
+                 '/system/bin/chmod 0400 "$G/files/redro_gaid" 2>/dev/null']
     if not cmds:
         return None, None
-    # $1 = ANDROID_ID, $2 = eth0 MAC; each line present only if that value is set.
+    # $1 = ANDROID_ID, $2 = eth0 MAC, $3 = pinned GAID; a block present only if set.
     script = "#!/system/bin/sh\n" + "\n".join(cmds) + "\n"
     rc = ("on property:sys.boot_completed=1\n"
-          f'    exec_background - root shell -- /{SEED_SCRIPT} "{aid or ""}" "{mac or ""}"\n')
+          f'    exec_background - root shell -- /{SEED_SCRIPT} "{aid or ""}" "{mac or ""}" "{gaid or ""}"\n')
     return script, rc
 
 GPU_BY_CHIP = {
@@ -1616,10 +1627,9 @@ def audit_surfaces(c, p, ident, app, probe=None):
         want_id = ident.widevine_device_id() or hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
         check("Widevine deviceUniqueId is seed-derived",
               wv.get("device_unique_id") == want_id, f"{wv.get('device_unique_id')} vs {want_id}")
-        # The benchmark GAID stub (an app) derives from ro.serialno; it cannot read
-        # the hidden ro.redro.gaid, so a pinned gaid is recorded there for a
-        # privileged GMS integration but the stub still mirrors the serial.
-        want_gaid = seed_identity.gaid_from_serial(serial)
+        # GAID: the stub returns a pinned value (from its own files dir) when
+        # --identity set one, else it derives from the serial.
+        want_gaid = ident.pinned("gaid") or seed_identity.gaid_from_serial(serial)
         check("Advertising ID (GAID) is seed-derived (non-GMS stub)",
               report.get("advertising_id") == want_gaid, f"{report.get('advertising_id')} vs {want_gaid}")
     return results

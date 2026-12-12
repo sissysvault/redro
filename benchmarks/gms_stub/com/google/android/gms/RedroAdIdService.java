@@ -41,7 +41,30 @@ public class RedroAdIdService extends Service {
         return android.os.Build.SERIAL == null ? "" : android.os.Build.SERIAL;
     }
 
+    // An --identity-pinned advertising id, written by the boot script into this
+    // app's own files dir (owned by this uid, 0400 -> unreadable by other apps,
+    // and no app-visible ro.redro.* prop). Present only when gaid was pinned.
+    static String pinnedGaid() {
+        java.io.FileInputStream in = null;
+        try {
+            in = new java.io.FileInputStream("/data/data/com.google.android.gms/files/redro_gaid");
+            byte[] buf = new byte[64];
+            int n = in.read(buf);
+            if (n > 0) {
+                String s = new String(buf, 0, n, "UTF-8").trim();
+                if (s.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))
+                    return s;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (in != null) try { in.close(); } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
     static String gaid() {
+        String pinned = pinnedGaid();
+        if (pinned != null) return pinned;
         try {
             byte[] h = MessageDigest.getInstance("SHA-256")
                     .digest(("advertising_id:" + serial()).getBytes("UTF-8"));
