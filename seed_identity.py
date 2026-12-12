@@ -137,17 +137,18 @@ def mac_address(seed, iface="wlan0"):
 SSAID_PATH = "system/users/0/settings_ssaid.xml"   # under the guest's /data
 
 
-def ssaid_xml(seed):
-    """A settings_ssaid.xml seeded with only the per-user key.
+def ssaid_xml(userkey):
+    """A settings_ssaid.xml seeded with only the per-user key (hex string).
 
     SettingsProvider reads this 'userkey' before generating any package's SSAID
     and appends the package rows itself on first access, so seeding the key is
-    enough to make every Settings.Secure.ANDROID_ID a function of the seed.
+    enough to make every Settings.Secure.ANDROID_ID a function of (key, package,
+    signature). Pass Identity.ssaid_userkey() (a pinned override or the seed value).
     """
     return (
         "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n"
         "<settings version=\"1\">\n"
-        f"  <setting id=\"1\" name=\"userkey\" value=\"{ssaid_userkey(seed)}\" "
+        f"  <setting id=\"1\" name=\"userkey\" value=\"{userkey}\" "
         "package=\"android\" defaultValue=\"\" defaultSysSet=\"false\" />\n"
         "</settings>\n"
     )

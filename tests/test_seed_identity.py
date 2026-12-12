@@ -86,7 +86,7 @@ class SeedFormats(unittest.TestCase):
                          seed_identity.gaid_from_serial(seed_identity.serialno("seed-1")))
 
     def test_ssaid_xml_carries_the_seeded_key(self):
-        xml = seed_identity.ssaid_xml("seed-1")
+        xml = seed_identity.ssaid_xml(seed_identity.ssaid_userkey("seed-1"))
         self.assertIn(seed_identity.ssaid_userkey("seed-1"), xml)
         self.assertIn('name="userkey"', xml)
         self.assertIn('package="android"', xml)

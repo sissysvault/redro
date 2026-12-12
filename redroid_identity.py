@@ -453,6 +453,27 @@ def apply_network(a, p, instance):
 
 SEED_SCRIPT = "system/bin/redro_seed_ids.sh"
 SEED_RC = "system/etc/init/zz_redro_seed.rc"
+SSAID_SCRIPT = "system/bin/redro_ssaid.sh"
+SSAID_RC = "system/etc/init/zz_redro_ssaid.rc"
+
+
+def ssaid_seed_files(userkey):
+    """Seed the per-user SSAID key before SettingsProvider initializes, so every
+    app's Settings.Secure.ANDROID_ID -- the app-visible ANDROID_ID on Android 8+,
+    which is NOT the legacy global secure setting -- derives from this key. Written
+    at post-fs-data (root, before system_server) into /data with system ownership
+    and the correct SELinux label, so SettingsProvider reads the key, not a random one."""
+    xml = seed_identity.ssaid_xml(userkey)
+    script = ("#!/system/bin/sh\n"
+              "D=/data/system/users/0\n"
+              '/system/bin/mkdir -p "$D" 2>/dev/null\n'
+              f'cat > "$D/settings_ssaid.xml" <<\'REDRO_SSAID_EOF\'\n{xml}REDRO_SSAID_EOF\n'
+              '/system/bin/chown 1000:1000 /data/system/users "$D" "$D/settings_ssaid.xml" 2>/dev/null\n'
+              '/system/bin/chmod 0600 "$D/settings_ssaid.xml" 2>/dev/null\n'
+              '/system/bin/restorecon -R /data/system/users 2>/dev/null\n')
+    rc = ("on post-fs-data\n"
+          f"    exec_background - root root -- /{SSAID_SCRIPT}\n")
+    return script, rc
 
 
 def seed_boot_files(ident):
@@ -1086,6 +1107,13 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 write_ctx_file(ctx, SEED_RC, rc, 0o600)
                 copied += [SEED_SCRIPT, SEED_RC]
                 print(f"    + /{SEED_RC} (sets ANDROID_ID / eth0 MAC at boot)")
+            userkey = ident.ssaid_userkey()
+            if userkey:
+                s_script, s_rc = ssaid_seed_files(userkey)
+                write_ctx_file(ctx, SSAID_SCRIPT, s_script, 0o755)
+                write_ctx_file(ctx, SSAID_RC, s_rc, 0o600)
+                copied += [SSAID_SCRIPT, SSAID_RC]
+                print(f"    + /{SSAID_RC} (seeds the app-visible ANDROID_ID / SSAID key)")
     if machinery:
         everything = mode == "base"
         framework, file_mode = cp_bytes(cid, "system/framework/framework.jar")

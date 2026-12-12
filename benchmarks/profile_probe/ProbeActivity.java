@@ -201,6 +201,18 @@ public final class ProbeActivity extends Activity {
         // treats os.arch as unchangeable (set once at VM init from the real ISA), so
         // it reports the x86_64 execution ISA regardless of the arm64 Build ABI.
         values.put("os_arch", System.getProperty("os.arch"));
+        // The app-visible Settings.Secure.ANDROID_ID (per-app SSAID on Android 8+).
+        try {
+            values.put("android_id", android.provider.Settings.Secure.getString(
+                    getContentResolver(), android.provider.Settings.Secure.ANDROID_ID));
+        } catch (Throwable t) { values.put("android_id", JSONObject.NULL); }
+        // The MAC WifiInfo reports to the app (Android masks this to 02:00:00:00:00:00
+        // for apps without special permission).
+        try {
+            android.net.wifi.WifiInfo wi = ((android.net.wifi.WifiManager)
+                    getApplicationContext().getSystemService(WIFI_SERVICE)).getConnectionInfo();
+            values.put("wifi_mac_app", wi == null ? JSONObject.NULL : wi.getMacAddress());
+        } catch (Throwable t) { values.put("wifi_mac_app", JSONObject.NULL); }
         // Mimic AppsFlyer's anti-fraud read: reflect android.os.SystemProperties.get on
         // the raw CPU props. These must report the arm64 story, not the x86 runtime.
         try {
