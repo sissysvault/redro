@@ -1,0 +1,7 @@
+libdir=/home/oden/redro/launcher/syslibs
+includedir=/usr/include
+Name: xkbcommon
+Description: link stub to the system runtime library
+Version: 1.11.0
+Libs: -L${libdir} -lxkbcommon
+Cflags:

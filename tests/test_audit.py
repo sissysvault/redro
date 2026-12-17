@@ -40,7 +40,7 @@ def _good_report(serial):
     wv_id = hashlib.sha256(f"{salt}:{serial}".encode()).hexdigest()
     return {
         "advertising_id": seed_identity.gaid_from_serial(serial),
-        "gles": {"vendor": "Qualcomm", "renderer": "Adreno (TM) 750", "version": "OpenGL ES 3.2"},
+        "gles": {"vendor": "ARM", "renderer": "Mali-G715", "version": "OpenGL ES 3.2"},
         "sensor_count": 7,
         "widevine": {"vendor": "Google", "systemId": "4321", "device_unique_id": wv_id,
                      "securityLevel": "L1", "description": "Widevine CDM"},

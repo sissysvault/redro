@@ -1,0 +1,7 @@
+libdir=/home/oden/redro/launcher/syslibs
+includedir=/usr/include
+Name: vulkan
+Description: link stub to the system runtime library
+Version: 1.4.341
+Libs: -L${libdir} -lvulkan
+Cflags:

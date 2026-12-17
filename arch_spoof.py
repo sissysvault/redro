@@ -39,9 +39,7 @@ def soc_model_name(value):
     return name
 
 def gen_cpuinfo(profile, socs):
-    name = profile.get("chipset") or profile.get("platform") or ""
-    models = {soc_model_name(model): specs for model, specs in socs.items()}
-    soc = models.get(soc_model_name(name), socs["_default"])
+    soc = _soc(profile, socs)
     out, n = [], 0
     for part, count, _name in soc["cores"]:
         for _ in range(count):
@@ -122,14 +120,135 @@ def gen_input_devices(profile):
         '\n'
     )
 
+KERNEL_VERSION = "#1 SMP PREEMPT Thu Jan 1 00:00:00 UTC 2024"
+
+
+def kernel_release(release):
+    """The GKI kernel release claimed for an Android release (uname -r)."""
+    rel = str(release or "13")
+    kver = {"11": "5.4.147", "12": "5.10.66", "13": "5.10.157", "14": "5.15.110", "15": "6.1.57"}.get(rel, "5.10.157")
+    return f"{kver}-android{rel}-4-00257-gb1ae3f8e0c2f-ab10550412"
+
+
 def gen_version(profile):
     # realistic Pixel/Android arm64 kernel version string for the claimed release
-    rel = profile.get("release", "13")
-    kver = {"11": "5.4.147", "12": "5.10.66", "13": "5.10.157", "14": "5.15.110", "15": "6.1.57"}.get(rel, "5.10.157")
-    return (f"Linux version {kver}-android{rel}-4-00257-gb1ae3f8e0c2f-ab10550412 "
+    return (f"Linux version {kernel_release(profile.get('release'))} "
             f"(kleaf@build-host) (Android (10087095, +pgo, +bolt, +lto, +mlgo, "
-            f"based on r487747c) clang version 17.0.4, LLD 17.0.4) #1 SMP PREEMPT "
-            f"Thu Jan 1 00:00:00 UTC 2024\n")
+            f"based on r487747c) clang version 17.0.4, LLD 17.0.4) {KERNEL_VERSION}\n")
+
+
+# Typical top clock (kHz) and relative per-clock throughput of each core type. The
+# catalog has no per-SoC clock table, so a core reads the usual figure for its type.
+CORE_CLOCKS = {
+    "Cortex-A53": (1800000, 1.0), "Cortex-A55": (1804800, 1.2), "Cortex-A510": (1804800, 1.5),
+    "Cortex-A520": (2016000, 1.6), "Cortex-A73": (2208000, 2.0), "Cortex-A75": (2000000, 2.3),
+    "Cortex-A76": (2208000, 2.8), "Cortex-A77": (2419200, 3.2), "Cortex-A78": (2400000, 3.4),
+    "Cortex-A710": (2496000, 3.5), "Cortex-A715": (2803200, 3.7), "Cortex-A720": (2956800, 3.9),
+    "Cortex-X1": (2841600, 4.0), "Cortex-X2": (2995200, 4.4), "Cortex-X3": (3187200, 4.8),
+    "Cortex-X4": (3302400, 5.2),
+}
+_CPUFREQ_DRIVERS = (("snapdragon", "qcom-cpufreq-hw"), ("dimensity", "mtk-cpufreq-hw"),
+                    ("helio", "mtk-cpufreq-hw"))
+
+
+def _soc(profile, socs):
+    name = profile.get("chipset") or profile.get("platform") or ""
+    models = {soc_model_name(model): specs for model, specs in socs.items()}
+    return models.get(soc_model_name(name), socs["_default"])
+
+
+def core_count(profile, socs):
+    return sum(count for _part, count, _name in _soc(profile, socs)["cores"])
+
+
+def _cpu_list(cpus):
+    return f"{cpus[0]}-{cpus[-1]}" if len(cpus) > 1 else str(cpus[0])
+
+
+def _cpu_mask(cpus):
+    return format(sum(1 << cpu for cpu in cpus), "x")
+
+
+def gen_cpu_tree(profile, socs):
+    """The phone's /sys/devices/system/cpu, relative path -> content.
+
+    The host's tree lists every host thread with Intel frequency drivers; libc's
+    processor count (and so Runtime.availableProcessors and a browser's
+    navigator.hardwareConcurrency) is read from its `possible` file."""
+    soc = _soc(profile, socs)
+    chipset = (profile.get("chipset") or profile.get("platform") or "").casefold()
+    driver = next((name for key, name in _CPUFREQ_DRIVERS if key in chipset), None)
+    clusters, first = [], 0
+    for _part, count, name in soc["cores"]:
+        clusters.append((list(range(first, first + count)), *CORE_CLOCKS.get(name, (2000000, 2.0))))
+        first += count
+    every = list(range(first))
+    strongest = max(khz * weight for _cpus, khz, weight in clusters)
+    tree = {"possible": _cpu_list(every), "present": _cpu_list(every), "online": _cpu_list(every),
+            "offline": "", "isolated": "", "kernel_max": "31"}
+    for index, (cpus, khz, weight) in enumerate(clusters):
+        floor = 300000 if khz < 2100000 else 600000
+        policy = {
+            "affected_cpus": " ".join(map(str, cpus)), "related_cpus": " ".join(map(str, cpus)),
+            "cpuinfo_max_freq": khz, "cpuinfo_min_freq": floor, "cpuinfo_transition_latency": 0,
+            "scaling_available_governors": "performance schedutil", "scaling_governor": "schedutil",
+            "scaling_cur_freq": floor, "scaling_max_freq": khz, "scaling_min_freq": floor,
+        }
+        if driver:
+            policy["scaling_driver"] = driver
+        capacity = round(1024 * khz * weight / strongest)
+        for name, value in policy.items():
+            tree[f"cpufreq/policy{cpus[0]}/{name}"] = value
+        for cpu in cpus:
+            for name, value in policy.items():
+                tree[f"cpu{cpu}/cpufreq/{name}"] = value
+            tree[f"cpu{cpu}/online"] = 1
+            tree[f"cpu{cpu}/cpu_capacity"] = capacity
+            for name, value in (
+                ("core_id", cpu), ("physical_package_id", 0), ("cluster_id", index),
+                ("thread_siblings", _cpu_mask([cpu])), ("thread_siblings_list", cpu),
+                ("core_cpus", _cpu_mask([cpu])), ("core_cpus_list", cpu),
+                ("cluster_cpus", _cpu_mask(cpus)), ("cluster_cpus_list", _cpu_list(cpus)),
+                ("core_siblings", _cpu_mask(every)), ("core_siblings_list", _cpu_list(every)),
+                ("package_cpus", _cpu_mask(every)), ("package_cpus_list", _cpu_list(every)),
+            ):
+                tree[f"cpu{cpu}/topology/{name}"] = value
+    return {path: f"{value}\n" for path, value in tree.items()}
+
+
+def touch_features(points):
+    """PackageManager touch features for a panel tracking `points` fingers.
+
+    Chromium derives navigator.maxTouchPoints from these: jazzhand is 5, the
+    plain touchscreen feature alone is 1."""
+    names = ["android.hardware.touchscreen.multitouch"]
+    if points >= 2:
+        names.append("android.hardware.touchscreen.multitouch.distinct")
+    if points >= 5:
+        names.append("android.hardware.touchscreen.multitouch.jazzhand")
+    rows = "".join(f'    <feature name="{name}" />\n' for name in names)
+    return f'<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n{rows}</permissions>\n'
+
+
+TOUCH_FEATURES = "vendor/etc/permissions/android.hardware.touchscreen.multitouch.xml"
+
+# The host's block devices would show the laptop's NVMe disk.
+PARTITIONS = "major minor  #blocks  name\n\n"
+
+HOST_MASK = """\
+# Host hardware the kernel shares with the container: the CPU tree (thread count,
+# Intel frequency driver), the kernel release, the disk list, and the firmware,
+# DMI (laptop vendor and model), thermal, hwmon and input-device trees.
+[ -f /system/etc/archspoof/cpu/possible ] && \\
+    $MB mount -o bind /system/etc/archspoof/cpu /sys/devices/system/cpu
+$MB mount -o bind /system/etc/archspoof/osrelease /proc/sys/kernel/osrelease
+$MB mount -o bind /system/etc/archspoof/kversion /proc/sys/kernel/version
+$MB mount -o bind /system/etc/archspoof/partitions /proc/partitions
+for d in /sys/firmware /sys/class/dmi /sys/devices/virtual/dmi /sys/class/thermal \\
+         /sys/devices/virtual/thermal /sys/class/hwmon /sys/class/powercap /sys/class/input; do
+    [ -d $d ] && $MB mount -t tmpfs -o ro,nosuid,nodev,noexec,size=4k,mode=555 tmpfs $d
+done
+"""
 
 INIT_RC = """\
 # arch-spoof: bind fake ARM /proc files over the real x86 ones + fake battery sysfs
@@ -195,11 +314,17 @@ def files(profile, socs, proc_spoof=True, uname_spoof=False, static_battery=True
             "system/etc/archspoof/version": (gen_version(profile), 0o644),
             "system/etc/archspoof/cmdline": (gen_cmdline(profile), 0o644),
             "system/etc/archspoof/input_devices": (gen_input_devices(profile), 0o644),
+            "system/etc/archspoof/osrelease": (kernel_release(profile.get("release")) + "\n", 0o644),
+            "system/etc/archspoof/kversion": (KERNEL_VERSION + "\n", 0o644),
+            "system/etc/archspoof/partitions": (PARTITIONS, 0o644),
+            TOUCH_FEATURES: (touch_features(int(profile.get("touch_points") or 5)), 0o644),
         })
+        for path, content in gen_cpu_tree(profile, socs).items():
+            assets[f"system/etc/archspoof/cpu/{path}"] = (content, 0o644)
     if proc_spoof or uname_spoof:
         if proc_spoof:
             full, counter = charge_values(battery_capacity_mah(profile))
-            script = SCRIPT.format(level=BATTERY_LEVEL, counter=counter, full=full)
+            script = SCRIPT.format(level=BATTERY_LEVEL, counter=counter, full=full) + HOST_MASK
             if not static_battery:
                 script, removed = _STATIC_BATTERY.subn("", script)
                 assert removed == 1

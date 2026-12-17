@@ -78,6 +78,150 @@ python3 redroid_identity.py run --from mobile_fingerprints_a14.json samsung_gala
     --vibrator --audio --widevine --fingerprint --camera-spoof
 ```
 
+### Host GPU, any profile (`run --gpu`)
+
+`run --gpu auto|host|guest` (default `auto`: host when the machine has a render
+node Mesa supports: Intel `i915`/`xe`, AMD `amdgpu`, `nouveau`, `virtio_gpu`, …)
+renders on the host's GPU through the base image's Mesa and still reports the
+**profile's** GPU. Nothing is rebuilt per profile. `run` writes into each new
+container:
+
+| file | what it is |
+|---|---|
+| `vendor/lib{,64}/egl/libEGL_<family>.so` | Mesa's EGL; its `liblog.so` dependency points to `libgsl.so`, a silent sink, so Mesa's log lines never reach an app's logcat |
+| `vendor/lib{,64}/egl/libGLES{v2,v1_CM}_<family>.so` | `gpu_host_gles.c`: exports only `glGetString`/`glGetStringi`/`glGetIntegerv`, so all other GL calls go straight to Mesa. GL_VENDOR/RENDERER become the profile's; GL_VERSION keeps Mesa's real `ES x.y` with the family's driver suffix; GL_MESA_*/GL_INTEL_* extensions are hidden |
+| `vendor/lib{,64}/hw/vulkan.<family>.so` | `gpu_host_vk.c`: a Vulkan HAL around the host's Mesa driver (chosen from the host DRM driver). vendorID/deviceID/deviceName/driverVersion and driverID/Name/Info are the profile's (driverVersion matches GL_VERSION's build), and VK_INTEL_*/VK_MESA_* are hidden. In Chromium GPU processes (`*:privileged_process*`) only, a device without `VK_ANDROID_external_memory_android_hardware_buffer` (Mesa here lacks it) is left out of `vkEnumeratePhysicalDevices`/`...Groups`. Chrome requires that extension but checks for it only after it has committed to Vulkan, which Mali profiles make it do; it then can't create a device, never falls back, and renders black pages. With no usable device it runs on GLES, as Chrome does on Mali phones whose Vulkan init fails. Other apps see the full Mali device |
+| `vendor/lib{,64}/hw/gralloc.<board>.so` | `gpu_host_gralloc.c`: a front for the base's gbm gralloc (`gralloc.minigbm.so` without `--hal-rename`) that maps the formats gbm lacks (see below) |
+| `ro.hardware.egl` / `ro.hardware.vulkan` | the family's real values: `adreno`, `mali`, `powervr` or `samsung` |
+
+The two wrappers are generic binaries, built once with the host's gcc (no static
+libc) and cached in `~/.cache/redroid/gpu_host`. Only their config block is
+patched per launch. `audit` checks that the GL strings are the profile's and
+carry no host-driver names (`GL strings free of host GPU driver tells`,
+`GL_RENDERER is the profile's GPU`). The Vulkan API version stays what Mesa
+implements on Android (1.1), the same level the base declares in
+`android.hardware.vulkan.version`.
+
+redroid's gbm gralloc only knows a few HAL formats: any other gets gbm fourcc 0
+and a zero bytes-per-pixel, and the allocator dies dividing by it (SurfaceFlinger
+probes `YCBCR_P010` at boot, so the stock allocator crashed once per boot and the
+host's crash reporter showed it, because Android's `system` uid is the host user's
+uid). The front copies the gbm module (its functions keep their state in the
+module struct they are given) and wraps `alloc()`: `YCbCr_420_888` becomes YV12
+(which gbm's `lock_ycbcr` serves), `BLOB` becomes contiguous linear RGBA rows,
+`IMPLEMENTATION_DEFINED` becomes RGBA (YV12 for video encoders), and unmapped
+formats fail with `-EINVAL`. `gralloc.gbm.so` also gets one branch byte changed
+(`gpu_host.patch_gralloc`) as a second guard against the division.
+
+### Desktop launcher (`launcher/`)
+
+`launcher/` is a native app for managing phones without the command line. It
+is written in Rust with GPUI and [gpui-kit](https://gpui-kit.com), has no
+webview, and uses about 110 MB of memory. Run `cargo build --release` in
+`launcher/` to build it. The project pins Rust 1.100.1 in
+`rust-toolchain.toml`, and `launcher/syslibs/` holds link stubs to the system
+libraries, so the `-devel` packages aren't needed. Then run
+`target/release/redro-launcher`.
+
+- **Phones**: one row per phone, showing its status (Stopped, Booting, Running),
+  proxy, device, total run time and last run. The actions are:
+  - **Start**: on first start, or after an edit, it builds the containers with
+    `redroid_identity.py run`, using the same layers as the examples above. It
+    then waits for boot, authorizes this computer's adb key and opens the scrcpy
+    window.
+  - **Stop**.
+  - **Open window**.
+  - **Install app**: accepts `.apk`, split APKs, `.apkm`, `.xapk` and `.apks`
+    files. From a bundle, only the best ABI split is kept: x86_64, or else arm64
+    through the ARM translation.
+  - **Edit**: changes to the device, proxy or webcam rebuild the containers on
+    the next start, and the Android data is kept.
+  - **Clone**: the same device and proxy, with fresh data.
+  - **Delete**: you choose whether to keep or wipe the data.
+- **Proxies**: add one or several (`http(s)://user:pass@host:port`), check
+  each proxy's egress, and see which phones use it. A phone's proxy goes to
+  `run --proxy @file`, so the credentials never appear in a command line.
+- **Devices**: the 154-device catalog, searchable, with a **New phone**
+  action on each entry.
+
+State is kept in `~/.config/redro/launcher/`: `phones.json`, and
+`proxies.json` with mode 0600. Each phone's Android data stays in
+`~/redroid-data/<name>`. On first run the launcher adopts containers that
+`run` made before it existed, together with their proxies.
+
+### All traffic through a proxy (`run --proxy URL`)
+
+`--proxy http(s)://[user:pass@]host:port` starts a sidecar container,
+`<name>-net`, from `redro-proxy:2` (Alpine with python3, iptables and nftables,
+built on first use). The sidecar owns the instance's network namespace. The
+Android container joins it with `--network container:<name>-net`, and the
+sidecar publishes the adb port. `proxy_relay.py` runs inside the sidecar and
+handles each kind of traffic like this:
+
+- **TCP**: every connection is redirected to the relay. The relay opens it with
+  `CONNECT <original ip:port>` through the proxy, using Basic auth.
+- **DNS**: every UDP port 53 query is answered over DoH at 1.1.1.1, through the
+  proxy. Names resolve from the proxy's side, and no lookup leaves from the host.
+- **Everything else** is refused or dropped: QUIC and other UDP, ICMP, and IPv6
+  (IPv6 is also disabled in the namespace). Apps fall back to TCP.
+
+Unlike Android's global `http_proxy`, this needs no proxy credentials inside
+Android, and apps can't bypass it.
+
+The relay drops to uid 65534. Only its own sockets get out directly, and they
+are identified twice: by an nft `meta skuid` mark, which the filter checks, and
+by source ports 61000–64999, which the NAT rules skip. A container's namespace
+can only use netfilter modules that are already loaded. On Fedora with Docker
+that excludes `xt_owner`, `xt_mark`, `REDIRECT` and `REJECT`, so the rules use
+native nft and iptables-nft `DNAT` instead.
+
+The egress, looked up through the proxy, sets two things. `--connectivity`'s
+SIM country follows it unless `--country` is given. The time zone follows it
+through `persist.sys.timezone`, set at `post-fs-data`.
+
+The URL, credentials included, is stored in
+`~/.config/redro/proxies/<name>.url` with mode 0600 and mounted read-only. It
+never appears in a docker command line or in `docker inspect`. To relaunch,
+remove both containers: `docker rm -f <name> <name>-net`.
+
+### Host webcam as the profile's cameras (`run --webcam`)
+
+With `--camera-spoof` in host-GPU mode, `run` also stages a camera provider HAL
+(`camera_hal/webcam_provider.cpp`, AIDL `ICameraProvider/internal/0`, built by
+`camera_host.py`). `--webcam auto|on|off` (default `auto`: skip with a warning if
+it cannot be built; `on` makes that an error).
+
+- **With a webcam** (a capture-capable `/dev/video*` when the container starts),
+  the profile's camera IDs are real Camera2 cameras: the first is the back camera
+  (sensor orientation 90), the second the front one (270, preview mirrored by the
+  framework, flash only on the back), at LIMITED level with phone-like stream
+  sizes (preview up to 1920x1440, JPEG at the full pixel array). The webcam's
+  upright view is cropped to portrait and rotated into a 4:3 landscape "sensor"
+  frame, so apps that rotate by the sensor orientation show it upright, as on a
+  phone. Frames are MJPEG 720p30 (YUYV fallback) decoded by the image's `libyuv`;
+  preview is RGBA, ImageReader YUV is planar, and JPEG is encoded with the image's
+  `libjpeg` with EXIF Make/Model from the profile. Exposure priority is turned off
+  so the preview holds 30 fps.
+- **Without a webcam** the provider lists no cameras, and the `--camera-spoof`
+  fallback keeps reporting the profile's IDs, as before. The provider polls for
+  the device and reports it present/absent to cameraserver.
+- Per-camera values default to a 4000x3000 back camera and a 3648x2736 front
+  camera; a profile can override them with `"camera_specs": {"<id>": {"facing":
+  "back", "orientation": 90, "pixel_array": "4000x3000", "focal_length": 6.3,
+  "aperture": 1.7, "physical_size": "9.8x7.4", "flash": 1}}`.
+
+The first build downloads Android NDK r27c and build-tools 34 (the Android 14
+`aidl`) from Google's repository and sparse-clones the frozen camera AIDL
+interfaces, `camera_metadata` and `libjpeg-turbo` headers from AOSP
+(`android14-release`) into `~/.cache/redroid`; the binary is cached by source
+hash. The device libraries it uses are linked through generated stubs. A webcam
+switched on or off while Android runs shows up in the privileged container's
+`/dev`. The provider polls for it every 2 s and reports the cameras as present
+or gone. Torch-status callbacks are sent from a separate thread, because
+cameraserver calls `setTorchMode(false)` while holding its provider lock when
+it adds a hot-plugged camera. A callback sent from inside that call deadlocks
+cameraserver.
+
 `mobile_fingerprints_a14.json` lists every catalog device as Android 14 (SDK 34),
 so the one base serves all 154 profiles. `android14_catalog.py` generates it from
 `mobile_fingerprints.json`; devices that did not ship Android 14 get synthetic

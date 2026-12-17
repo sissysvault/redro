@@ -35,6 +35,18 @@ class ProfileCatalogTest(unittest.TestCase):
                               side_effect=lambda output: Path(output).write_bytes(b"helper"))
         helper.start()
         self.addCleanup(helper.stop)
+        touch = patch.object(redro.touch_profile, "build_helper",
+                             side_effect=lambda output: Path(output).write_bytes(b"helper"))
+        touch.start()
+        self.addCleanup(touch.stop)
+        for target, name, value in ((redro.gpu_host, "available", lambda: False),
+                                    (redro.fp_profile, "build", lambda _directory: {}),
+                                    (redro.fp_profile, "preload", lambda text: text),
+                                    (redro.tts_profile, "fetch", lambda: b""),
+                                    (redro.tts_profile, "files", lambda _apk: {})):
+            fake = patch.object(target, name, side_effect=value)
+            fake.start()
+            self.addCleanup(fake.stop)
         health = patch.object(redro, "health_service", return_value="vendor.health-default")
         health.start()
         self.addCleanup(health.stop)

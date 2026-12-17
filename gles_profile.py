@@ -284,7 +284,7 @@ def _sections(data):
     return result
 
 
-def _string_loads(data, literal):
+def _string_loads_uncached(data, literal):
     """(file offset of literal, [(displacement offset, base address)]) for instructions that
     load its address: x86-64 RIP-relative lea, or x86 lea reg, [ebx + disp] with EBX = GOT."""
     if not data.startswith(b"\x7fELF") or len(data) < 0x40:
@@ -329,6 +329,29 @@ def redirect_string(data, old, new):
     struct.pack_into("<i", patched, field, target - base)
     patched[offset:offset + len(old)] = bytes(len(old))
     return bytes(patched)
+
+
+def _string_loads(data, needle):
+    """_string_loads_uncached, remembered on disk by content: it scans the whole
+    library (~1 s for SwiftShader) and `run` asks the same question at every launch."""
+    import hashlib, json, os
+    key = hashlib.sha256(bytes(data) + b"\0" + needle).hexdigest()
+    path = os.path.expanduser(f"~/.cache/redroid/string_loads/{key[:2]}/{key}.json")
+    try:
+        with open(path) as f:
+            offset, sites = json.load(f)
+        return offset, [tuple(x) if isinstance(x, list) else x for x in sites]
+    except (OSError, ValueError):
+        pass
+    offset, sites = _string_loads_uncached(data, needle)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            json.dump([offset, sites], f)
+        os.replace(path + ".tmp", path)
+    except (OSError, TypeError):
+        pass
+    return offset, sites
 
 
 def drop_backend_suffix(data):

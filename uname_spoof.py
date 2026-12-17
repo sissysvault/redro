@@ -1,7 +1,8 @@
 """App-scoped uname() patch for Android's x86/x86_64 bionic libc.
 
-The injected libc trampoline calls the real uname syscall, then changes only
-the utsname.machine field for application UIDs (>= 10000). Android services
+The injected libc trampoline calls the real uname syscall, then changes the
+utsname.machine field (and, when given, release and version) for application
+UIDs (>= 10000). Android services
 keep the actual kernel architecture. The patched libc is bind-mounted over the
 runtime APEX copy before zygote starts.
 """
@@ -98,7 +99,15 @@ def _rel32(code, instruction_start, displacement_offset, target):
     struct.pack_into("<i", code, instruction_start + displacement_offset, delta)
 
 
-def _x86_64_trampoline(address, errno_address):
+def _kernel_strings(release, version):
+    """NUL-terminated release then version, each within a 65-byte utsname field."""
+    fields = [value.encode("ascii") + b"\0" for value in (release, version)]
+    if any(len(field) > 65 for field in fields):
+        raise ValueError("kernel release/version is longer than a utsname field")
+    return fields
+
+
+def _x86_64_trampoline(address, errno_address, kernel=None):
     code = bytearray()
     labels = {}
     fixups = []
@@ -119,6 +128,18 @@ def _x86_64_trampoline(address, errno_address):
     branch(b"\x0f\x82", "return")                         # jb return
     emit(b"\x48\xbe" + struct.pack("<Q", int.from_bytes(MACHINE, "little")))
     emit(b"\x48\x89\xb7\x04\x01\0\0")                # [rdi + 260] = "aarch64\0"
+    data_fixup = None
+    if kernel:
+        release, version = kernel
+        emit(b"\x57")                                      # push rdi
+        data_fixup = len(code)
+        emit(b"\x48\x8d\x35\0\0\0\0")                  # lea rsi, [rip + strings]
+        emit(b"\x48\x8d\xbf\x82\0\0\0")                # lea rdi, [rdi + 130] (release)
+        emit(b"\xb9" + struct.pack("<I", len(release)) + b"\xf3\xa4")   # rep movsb
+        emit(b"\x48\x8b\x3c\x24")                        # mov rdi, [rsp]
+        emit(b"\x48\x8d\xbf\xc3\0\0\0")                # lea rdi, [rdi + 195] (version)
+        emit(b"\xb9" + struct.pack("<I", len(version)) + b"\xf3\xa4")   # rsi already at version
+        emit(b"\x5f")                                      # pop rdi
     labels["return"] = len(code)
     emit(b"\x31\xc0\xc3")                                # return 0
     labels["error"] = len(code)
@@ -126,10 +147,13 @@ def _x86_64_trampoline(address, errno_address):
     _rel32(code, labels["error"] + 4, 1, errno_address - address)
     for start, label in fixups:
         _rel32(code, start, 2, labels[label])
+    if kernel:
+        _rel32(code, data_fixup, 3, len(code))
+        code.extend(kernel[0] + kernel[1])
     return code
 
 
-def _x86_trampoline(address, errno_address):
+def _x86_trampoline(address, errno_address, kernel=None):
     code = bytearray()
     labels = {}
     fixups = []
@@ -151,6 +175,18 @@ def _x86_trampoline(address, errno_address):
     branch(b"\x0f\x82", "return")
     emit(b"\xc7\x83\x04\x01\0\0\x61\x61\x72\x63") # [ebx+260] = "aarc"
     emit(b"\xc7\x83\x08\x01\0\0\x68\x36\x34\0")   # [ebx+264] = "h64\0"
+    data_fixup = None
+    if kernel:
+        release, version = kernel
+        emit(b"\x56\x57")                                  # push esi; push edi
+        emit(b"\xe8\0\0\0\0")                            # call next (position-independent)
+        data_fixup = len(code)
+        emit(b"\x5e\x81\xc6\0\0\0\0")                  # pop esi; add esi, strings - here
+        emit(b"\x8d\xbb\x82\0\0\0")                     # lea edi, [ebx + 130] (release)
+        emit(b"\xb9" + struct.pack("<I", len(release)) + b"\xf3\xa4")   # rep movsb
+        emit(b"\x8d\xbb\xc3\0\0\0")                     # lea edi, [ebx + 195] (version)
+        emit(b"\xb9" + struct.pack("<I", len(version)) + b"\xf3\xa4")   # esi already at version
+        emit(b"\x5f\x5e")                                  # pop edi; pop esi
     labels["return"] = len(code)
     emit(b"\x31\xc0\x5b\xc3")                           # return 0; restore ebx
     labels["error"] = len(code)
@@ -158,11 +194,18 @@ def _x86_trampoline(address, errno_address):
     _rel32(code, labels["error"] + 3, 1, errno_address - address)
     for start, label in fixups:
         _rel32(code, start, 2, labels[label])
+    if kernel:
+        struct.pack_into("<i", code, data_fixup + 3, len(code) - data_fixup)
+        code.extend(kernel[0] + kernel[1])
     return code
 
 
-def patch_libc_bytes(data):
-    """Return libc bytes whose uname() reports aarch64 only to app UIDs."""
+def patch_libc_bytes(data, release=None, version=None):
+    """Return libc bytes whose uname() reports aarch64 only to app UIDs.
+
+    With release and version, app UIDs also read those in place of the host
+    kernel's (which names the host distribution and its x86_64 build)."""
+    kernel = _kernel_strings(release, version) if release and version else None
     elf_class, _eh, ph_struct, _phoff, _phnum, programs, _sections, symbols = _parse_elf(data)
     if "uname" not in symbols or "__set_errno_internal" not in symbols:
         raise ValueError("libc is missing uname or __set_errno_internal")
@@ -193,7 +236,8 @@ def patch_libc_bytes(data):
 
     file_offset = _align(len(data), PAGE_SIZE)
     code_address = _align(max(load_ends), PAGE_SIZE)
-    trampoline = _x86_64_trampoline(code_address, errno_address) if elf_class == 2 else _x86_trampoline(code_address, errno_address)
+    build = _x86_64_trampoline if elf_class == 2 else _x86_trampoline
+    trampoline = build(code_address, errno_address, kernel)
     if code_address <= uname_address or code_address - uname_address >= (1 << 31):
         raise ValueError("libc trampoline is outside the uname jump range")
 

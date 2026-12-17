@@ -66,6 +66,14 @@ class BaseImageTest(unittest.TestCase):
     def setUp(self):
         for target, attribute, value in (
             (redro.memory_profile, "build_meminfo_helper", lambda output: Path(output).write_bytes(b"helper")),
+            (redro.touch_profile, "build_helper", lambda output: Path(output).write_bytes(b"helper")),
+            # No host GPU, download or boot-image rebuild: these tests run against fake image files.
+            (redro.gpu_host, "available", lambda: False),
+            (redro.fp_profile, "build", lambda _directory: {}),
+            (redro.fp_profile, "preload", lambda text: text),
+            (redro.tts_profile, "fetch", lambda: b""),
+            (redro.tts_profile, "files", lambda _apk: {}),
+            (redro.boot_speed, "optimize", lambda *_args, **_kwargs: None),
             (redro, "health_service", lambda _cid: "vendor.health-default"),
             (redro, "dir_mode", lambda _cid, _path: 0o750),
             (redro, "path_exists", lambda _cid, _path: True),
@@ -75,7 +83,7 @@ class BaseImageTest(unittest.TestCase):
             (redro, "patch_disp_token", lambda _path: 1),
             (redro.block_rootfs, "build_pivot_helper", lambda: __file__),
             (redro.gles_profile, "patch_angle_identity", lambda data, *_args: data),
-            (redro.uname_spoof, "patch_libc_bytes", lambda data: data),
+            (redro.uname_spoof, "patch_libc_bytes", lambda data, *_: data),
             (redro.drm_profile, "patch_media_jni", lambda data: data),
         ):
             patcher = patch.object(target, attribute, side_effect=value)

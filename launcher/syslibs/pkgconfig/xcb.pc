@@ -1,0 +1,7 @@
+libdir=/home/oden/redro/launcher/syslibs
+includedir=/usr/include
+Name: xcb
+Description: link stub to the system runtime library
+Version: 1.17.0
+Libs: -L${libdir} -lxcb
+Cflags:

@@ -1,0 +1,9 @@
+# The host has the runtime libraries but not their -devel packages (headers,
+# unversioned .so, .pc). syslibs/ holds link stubs pointing at the runtime .so
+# files; the -sys crates used here need only link information, no headers.
+[env]
+PKG_CONFIG_PATH = { value = "syslibs/pkgconfig", relative = true }
+RUST_FONTCONFIG_DLOPEN = "1"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-L", "native=/home/oden/redro/launcher/syslibs"]

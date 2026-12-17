@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7b6cff"/>
+      <stop offset="1" stop-color="#4433c9"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a2aa6"/>
+      <stop offset="1" stop-color="#2b1f80"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c1a36"/>
+      <stop offset="1" stop-color="#2f2b66"/>
+    </linearGradient>
+    <linearGradient id="glyph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c9c3ff"/>
+    </linearGradient>
+  </defs>
+  <!-- tile with a darker lower edge for depth (GNOME app icon style) -->
+  <rect x="8" y="12" width="112" height="108" rx="26" fill="url(#edge)"/>
+  <rect x="8" y="8" width="112" height="106" rx="26" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="111" height="105" rx="25.5" fill="none" stroke="#ffffff" stroke-opacity=".18"/>
+  <!-- the phone behind: more phones, one launcher -->
+  <g transform="rotate(-13 50 66)">
+    <rect x="28" y="29" width="44" height="74" rx="10" fill="#ffffff" fill-opacity=".26"/>
+    <rect x="32" y="35" width="36" height="62" rx="6" fill="#ffffff" fill-opacity=".16"/>
+  </g>
+  <!-- the phone in front -->
+  <rect x="49" y="24" width="48" height="82" rx="11" fill="#1b1633" fill-opacity=".35" transform="translate(0 3)"/>
+  <rect x="49" y="24" width="48" height="82" rx="11" fill="#f5f3ff"/>
+  <rect x="53" y="29" width="40" height="70" rx="7" fill="url(#screen)"/>
+  <rect x="67" y="32" width="12" height="3" rx="1.5" fill="#f5f3ff" fill-opacity=".9"/>
+  <!-- R -->
+  <path transform="translate(61 50)" fill="url(#glyph)" fill-rule="evenodd"
+        d="M0 0H13C19 0 23 4 23 9.5C23 13.6 20.6 16.8 17 18L24 28H17.5L11.2 18.8H6V28H0ZM6 5V14H12.6C15.6 14 17.2 12.2 17.2 9.5C17.2 6.8 15.6 5 12.6 5Z"/>
+</svg>

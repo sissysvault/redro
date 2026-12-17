@@ -30,8 +30,15 @@ import arch_spoof
 import abi_framework
 import audio_profile
 import uname_spoof
+import touch_profile
+import tts_profile
+import fp_profile
 import gms_checkin
 import gles_profile
+import gpu_host
+import camera_host
+import proxy_host
+import boot_speed
 import health_profile
 import sensor_metadata
 import block_rootfs
@@ -128,6 +135,7 @@ def _from_mfp(e):
         # extra layers (used by run / later phases)
         "width": e.get("screen_width"), "height": e.get("screen_height"),
         "dpi": e.get("density_dpi"), "cores": e.get("hardware_concurrency"),
+        "touch_points": e.get("max_touch_points"),
         "memory": e.get("device_memory"), "webgl_vendor": e.get("webgl_vendor"),
         "webgl_renderer": e.get("webgl_renderer"), "chipset": e.get("chipset"),
         "gpu_vendor_id": e.get("gpu_vendor_id"), "gpu_device_id": e.get("gpu_device_id"),
@@ -509,6 +517,29 @@ def seed_boot_files(ident):
           f'    exec_background - root shell -- /{SEED_SCRIPT} "{aid or ""}" "{mac or ""}" "{gaid or ""}"\n')
     return script, rc
 
+
+NETMON_SCRIPT = "system/bin/redro_netmon_ua.sh"
+NETMON_RC = "system/etc/init/zz_redro_netmon.rc"
+
+
+def captive_portal_ua(p):
+    """A phone User-Agent for Android's NetworkMonitor connectivity check. The AOSP
+    default is built in system_server from the real host (Linux x86_64), leaking the
+    x86 arch to the connectivity-check endpoints -- a network-level tell our app-scoped
+    ABI spoof does not reach. Override it so even that system probe reads arm64/Android."""
+    return (f"Mozilla/5.0 (Linux; Android {p.get('release', '14')}; {p.get('model', 'Pixel')}) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36")
+
+
+def netmon_ua_files(p):
+    """Set captive_portal_user_agent at boot so NetworkMonitor's probes use the phone
+    UA instead of the x86 host default (NetworkMonitor re-reads it on each validation)."""
+    script = ('#!/system/bin/sh\n'
+              '/system/bin/settings put global captive_portal_user_agent "$1"\n')
+    rc = ("on property:sys.boot_completed=1\n"
+          f'    exec_background - root shell -- /{NETMON_SCRIPT} "{captive_portal_ua(p)}"\n')
+    return script, rc
+
 GPU_BY_CHIP = {
     "tensor g3": "Immortalis-G715", "tensor g2": "Mali-G710",
     "tensor g1": "Mali-G78", "tensor": "Mali-G710",
@@ -536,6 +567,31 @@ GPU_VULKAN_IDS = {
     # vulkan.gpuinfo.org report 36992 and driver logs: PowerVR BXM-8-256.
     "powervr b-series": (0x1010, 0x35010101),
     "powervr b-series bxm-8-256": (0x1010, 0x35010101),
+    # vulkan.gpuinfo.org Android reports, one per GPU.
+    "adreno 610": (0x5143, 0x06010000),   # report 54267
+    "adreno 613": (0x5143, 0x06010300),   # report 53593
+    "adreno 619": (0x5143, 0x06010900),   # report 54229
+    "adreno 620": (0x5143, 0x06020001),   # report 53827
+    "adreno 642l": (0x5143, 0x06030500),   # report 53290
+    "adreno 644": (0x5143, 0x06060201),   # report 54268
+    "adreno 650": (0x5143, 0x06050002),   # report 54269
+    "adreno 660": (0x5143, 0x06060001),   # report 53920
+    "adreno 710": (0x5143, 0x07010000),   # report 53832
+    "adreno 720": (0x5143, 0x43020000),   # report 54130
+    "adreno 725": (0x5143, 0x07030002),   # report 53767
+    "adreno 730": (0x5143, 0x07030002),   # report 54222
+    "adreno 732": (0x5143, 0x43030B00),   # report 54089
+    "mali-g52": (0x13B5, 0x74021000),   # report 54243
+    "mali-g57": (0x13B5, 0x90930010),   # report 54247
+    "mali-g610": (0x13B5, 0xA8670000),   # report 52566
+    "mali-g615": (0x13B5, 0xB8A31030),   # report 54143
+    "mali-g68": (0x13B5, 0x92041010),   # report 54226
+    "mali-g715-immortalis": (0x13B5, 0xB8A21020),   # report 51862
+    "mali-g77": (0x13B5, 0x90800011),   # report 54045
+    "powervr rogue ge8320": (0x1010, 0x22104018),   # report 54238
+    "powervr rogue ge8322": (0x1010, 0x22104218),   # report 54257
+    "xclipse 530": (0x144D, 0x01300100),   # report 53544
+    "xclipse 940": (0x144D, 0x02600200),   # report 53986
 }
 
 # Vulkan names that differ from the GL renderer (vulkan.gpuinfo.org reports).
@@ -550,13 +606,27 @@ def vulkan_device_name(p, gpu):
         return gpu                                   # Mali drivers omit the core count
     return str(p.get("webgl_renderer") or gpu).strip()
 
+def host_gpu_ident(p):
+    """The profile GPU's GL/Vulkan identity for host-GPU mode, and its version seed."""
+    gpu = gpu_name(p)
+    renderer = str(p.get("webgl_renderer") or gpu).strip()
+    built = datetime.datetime.fromtimestamp(int(build_date(p)[1]), datetime.timezone.utc)
+    seed = int(_h(p, "gl-version"), 16)
+    # Mesa implements ES 3.2; GL_VERSION keeps Mesa's real number, so format with 3.2.
+    return dict(renderer=renderer, vendor=p.get("webgl_vendor"),
+                gl_version=gles_profile.driver_version(renderer, "3.2", seed, built),
+                vk_ids=gpu_vulkan_ids(p, gpu), vk_name=vulkan_device_name(p, gpu)), seed
+
 def gpu_vulkan_ids(p, gpu):
     def parse(value):
         if value is None or value == "": return None
         return int(value, 0) if isinstance(value, str) else int(value)
 
     key = re.sub(r"\s+mc\d+$", "", gpu.lower()).strip()
-    known = GPU_VULKAN_IDS.get(key)
+    plain = key.replace("(tm) ", "").replace("samsung ", "")
+    renderer = str(p.get("webgl_renderer") or "").lower().replace("(tm) ", "").replace("samsung ", "").strip()
+    known = GPU_VULKAN_IDS.get(key) or GPU_VULKAN_IDS.get(plain) or GPU_VULKAN_IDS.get(renderer)
+    key = plain
     vendor = parse(p.get("gpu_vendor_id"))
     device = parse(p.get("gpu_device_id"))
     if known:
@@ -704,6 +774,9 @@ def extract(base, cid=None):
         if owned:
             subprocess.run(["docker","rm",cid],capture_output=True)
     return out
+
+SDK_RELEASES = {30: "11", 31: "12", 32: "12", 33: "13", 34: "14", 35: "15"}
+
 
 def base_atoms(propmap):
     t = propmap.get("system/build.prop","")
@@ -1031,6 +1104,25 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
         native_bridge = abi_app_keys({})[NATIVE_BRIDGE_PROP]
     if profile:
         extra_vendor = {"ro.hardware.gralloc": hw} if a.hal_rename else {}
+        host_gpu = None
+        if getattr(a, "host_gpu", False):
+            ident, seed = host_gpu_ident(p)
+            host_gpu = gpu_host.stage(lambda f, d, m: _stage_file(ctx, f, d, m),
+                                      lambda f: cp_bytes(cid, f), hw, a.hal_rename, ident, seed)
+            extra_vendor.update(host_gpu[0])
+        if a.camera_spoof and getattr(a, "host_gpu", False) and getattr(a, "webcam", "auto") != "off":
+            # the webcam HAL writes into host-GPU (gbm) buffers through gpu_host_gralloc.c
+            try:
+                for line in camera_host.stage(lambda f, d, m: _stage_file(ctx, f, d, m), p,
+                                              camera_ids_for_profile(p)):
+                    print("    " + line)
+            except Exception as e:
+                if getattr(a, "webcam", "auto") == "on":
+                    raise
+                print(f"    ! webcam camera HAL skipped ({e}); --camera-spoof IDs only")
+        for line in proxy_host.stage(lambda f, d, m: _stage_file(ctx, f, d, m),
+                                     getattr(a, "proxy_timezone", None)):
+            print("    " + line)
         for path, part in PROP_FILES.items():
             if path not in propmap: continue
             txt = scrub_tokens(propmap[path], base, p)
@@ -1114,6 +1206,14 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 write_ctx_file(ctx, SSAID_RC, s_rc, 0o600)
                 copied += [SSAID_SCRIPT, SSAID_RC]
                 print(f"    + /{SSAID_RC} (seeds the app-visible ANDROID_ID / SSAID key)")
+        if a.abi_decouple or a.uname_spoof:
+            # The NetworkMonitor connectivity-check UA leaks the x86 host; override it
+            # so that system probe (the one non-app x86 tell on the wire) reads arm64.
+            n_script, n_rc = netmon_ua_files(p)
+            write_ctx_file(ctx, NETMON_SCRIPT, n_script, 0o755)
+            write_ctx_file(ctx, NETMON_RC, n_rc, 0o600)
+            copied += [NETMON_SCRIPT, NETMON_RC]
+            print(f"    + /{NETMON_RC} (connectivity-check UA -> Android, no x86 host leak)")
     if machinery:
         everything = mode == "base"
         framework, file_mode = cp_bytes(cid, "system/framework/framework.jar")
@@ -1171,7 +1271,10 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 if libc is None:
                     sys.exit(f"uname spoofing requires {source} in the base image")
                 try:
-                    libc = uname_spoof.patch_libc_bytes(libc)
+                    # every profile of a base image shares its Android release
+                    libc = uname_spoof.patch_libc_bytes(
+                        libc, arch_spoof.kernel_release((p or {}).get("release") or SDK_RELEASES.get(api)),
+                        arch_spoof.KERNEL_VERSION)
                 except Exception as e:
                     sys.exit(f"uname libc patch failed for {source}: {e}")
                 _stage_file(ctx, f"system/etc/archspoof/{arch}", libc, file_mode)
@@ -1191,6 +1294,46 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                        memory_profile.meminfo_rc(profile_ram, arm64=not a.no_arch_spoof), 0o644)
         copied.append(memory_profile.MEMINFO_RC)
         print(f"    + /{memory_profile.MEMINFO_RC} (/proc/meminfo reports {profile_ram} MiB to apps)")
+    if profile and not a.no_arch_spoof and p.get("width") and p.get("height"):
+        binary = os.path.join(ctx, touch_profile.BINARY)
+        os.makedirs(os.path.dirname(binary), exist_ok=True)
+        try:
+            touch_profile.build_helper(binary)
+        except Exception as e:
+            sys.exit(f"touch panel layer failed: {e}")
+        copied.append(touch_profile.BINARY)
+        write_ctx_file(ctx, touch_profile.RC, touch_profile.rc(p), 0o644)
+        copied.append(touch_profile.RC)
+        print(f"    + /{touch_profile.BINARY} (touchscreen input device {touch_profile.device_name(p)})")
+    if profile and not a.no_arch_spoof:
+        # ARM-style NaNs: a library preloaded into zygote (see fp_nan.c).
+        try:
+            with tempfile.TemporaryDirectory(prefix="redro-fp-") as tmp:
+                for path, built in fp_profile.build(tmp).items():
+                    with open(built, "rb") as source:
+                        _stage_file(ctx, path, source.read(), 0o644)
+                    copied.append(path)
+            zygotes = 0
+            for rc in ZYGOTE_RCS:
+                data, file_mode = cp_bytes(cid, rc)
+                if data is None:
+                    continue
+                write_ctx_file(ctx, rc, fp_profile.preload(data.decode()), file_mode)
+                copied.append(rc)
+                zygotes += 1
+            if not zygotes:
+                raise RuntimeError("the base has no init.zygote*.rc")
+            print(f"    + /{fp_profile.PATHS['x86_64']} (floating-point NaNs as on ARM, preloaded into zygote)")
+        except Exception as e:
+            sys.exit(f"ARM NaN layer failed: {e}")
+    if profile and not getattr(a, "no_tts", False):
+        try:
+            for path, (data, file_mode) in tts_profile.files(tts_profile.fetch()).items():
+                _stage_file(ctx, path, data, file_mode)
+                copied.append(path)
+            print(f"    + /{tts_profile.APP_DIR} (text-to-speech engine, so apps and browsers list voices)")
+        except Exception as e:      # offline on first use: the phone works, without voices
+            print(f"[!] no text-to-speech engine staged ({e}); speech voices stay empty")
     if profile and a.health:
         service = health_service(cid)
         if service is None:
@@ -1313,6 +1456,9 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             _stage_file(ctx, newname, data, 0o644)
             df.append(f"COPY {newname} /{newname}")
             print(f"    + /{newname} (hal-rename)")
+        if host_gpu:
+            gpu_host.stage_gralloc(lambda f, d, m: _stage_file(ctx, f, d, m),
+                                   lambda path: cp_bytes(cid, path), hw)
         # init reads ro.hardware from the boot argument
         df.append(f'ENTRYPOINT ["/init","qemu=1","androidboot.hardware={hw}"]')
         boot["androidboot.hardware"] = hw
@@ -1366,6 +1512,9 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             _stage_file(ctx, f, patched, file_mode)
             df.append(f"COPY {f} /{f}")
             print(f"    + /{f} (GLES {gl_vendor or 'vendor'} / {gl_renderer})")
+    if profile and getattr(a, "host_gpu", False) and host_gpu:
+        for line in host_gpu[1]:
+            print(f"    {line}")
     # HAL layers: inject ported Cuttlefish HALs (sensors/health/gnss) as assets
     hal_sets = []
     if profile and a.sensors: hal_sets.append(("sensors", SENSOR_ASSETS))
@@ -1473,6 +1622,29 @@ def cmd_base(a):
         sys.exit(f"{a.base} is SDK {base['sdk']}, not {a.sdk}")
     with tempfile.TemporaryDirectory(prefix="redroid-base-") as ctx:
         _build_image(a, None, propmap, base, ctx, mode="base")
+    # The patched jars invalidate the image's precompiled framework; rebuild it.
+    try:
+        boot_speed.optimize(a.tag or f"redro-base:{a.sdk}", a.base, BOOT_IMAGE_POOL)
+    except RuntimeError as e:
+        print(f"[!] boot image not rebuilt ({e}); phones boot ~5 s slower. Retry with `optimize`.")
+
+
+BOOT_IMAGE_POOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mobile_fingerprints_a14.json")
+
+
+def cmd_optimize(a):
+    """Rebuild an existing base image's boot image and add the netd wrappers (see boot_speed.py)."""
+    labels = (block_rootfs.inspect_image(a.image).get("Config") or {}).get("Labels") or {}
+    sdk = labels.get(BASE_LABEL)
+    if not sdk:
+        sys.exit(f"{a.image} is not a redro base image")
+    upstream = a.base or (f"redroid/redroid:{REDROID_RELEASES[sdk]}-latest" if sdk in REDROID_RELEASES else None)
+    if not upstream:
+        sys.exit(f"No default redroid image for SDK {sdk}. Pass --base, the image {a.image} was built from.")
+    try:
+        boot_speed.optimize(a.image, upstream, BOOT_IMAGE_POOL, force=a.force)
+    except RuntimeError as e:
+        sys.exit(f"optimize: {e}")
 
 
 def overlay_tar(ctx):
@@ -1520,6 +1692,9 @@ def apply_profile(a, p, cid, image):
 # Tokens that betray a container/emulator rather than a phone; none may surface
 # to an app in getprop, /proc/cpuinfo, or an app process's /proc/self/maps.
 EMULATOR_TOKENS = ("redroid", "goldfish", "ranchu", "ndk_translation", "houdini", "vbox86", "genymotion")
+# Desktop/software GPU stack names that must not surface in the reported GL identity.
+HOST_GPU_TOKENS = ("mesa", "intel", "gallium", "iris", "radeon", "amd", "nvidia", "nouveau",
+                   "llvmpipe", "swiftshader", "virgl", "virtio")
 
 
 def _guest(container, *cmd, app_uid=False):
@@ -1639,6 +1814,11 @@ def audit_surfaces(c, p, ident, app, probe=None):
     gl_text = " ".join(str(gles.get(k, "")) for k in ("vendor", "renderer", "version"))
     check("GL strings present", bool(gles.get("renderer")), str(gles)[:80])
     check("GL strings free of emulator tells", not _tells(gl_text), ",".join(_tells(gl_text)))
+    host_tells = sorted({t for t in HOST_GPU_TOKENS if t in gl_text.lower()})
+    check("GL strings free of host GPU driver tells", not host_tells, ",".join(host_tells))
+    renderer = str(p.get("webgl_renderer") or gpu_name(p)).strip()
+    check("GL_RENDERER is the profile's GPU", gles.get("renderer") == renderer,
+          f"{gles.get('renderer')!r} != {renderer!r}")
 
     check("sensor list present", isinstance(report.get("sensor_count"), int) and report["sensor_count"] > 0,
           str(report.get("sensor_count")))
@@ -1678,11 +1858,47 @@ def cmd_audit(a):
     print(f"[+] audit passed: {len(results)} checks")
 
 
+def selinux_shim():
+    """On an SELinux-enforcing host, Docker's spc_t has no binder permissions, so
+    Android can't boot. ~/redroid-fedora's shim (or $REDRO_SELINUX_SHIM's dir)
+    fixes that with no host changes. Returns its paths, or None if not needed."""
+    try:
+        enforcing = open("/sys/fs/selinux/enforce").read().strip() == "1"
+    except OSError:
+        enforcing = False
+    root = os.environ.get("REDRO_SELINUX_SHIM") or os.path.expanduser("~/redroid-fedora")
+    paths = {"shim": os.path.join(root, "shim", "redroid-shim"),
+             "seccomp": os.path.join(root, "seccomp-xattr.json")}
+    if not enforcing:
+        return None
+    if not all(os.path.exists(v) for v in paths.values()):
+        print(f"[!] SELinux is enforcing but no shim at {root}; Android will likely hang at boot")
+        return None
+    return paths
+
 def cmd_run(a):
+    if getattr(a, "render_fps", None) is not None and not 1 <= a.render_fps <= 240:
+        sys.exit("--render-fps must be between 1 and 240")
     pool = load_pool(a.__dict__.get("from")); p = select(pool, a); validate(p)
     image = a.image or f"redroid-id:{p['id']}"; name = a.name or f"id_{p['id']}"
     apply_seed(a, p)
     if not p.get("serialno"): p["serialno"] = gen_serial(p, name)
+    if getattr(a, "proxy", None):
+        if a.proxy.startswith("@"):     # @file: keeps credentials out of argv
+            with open(os.path.expanduser(a.proxy[1:])) as f:
+                a.proxy = f.read().strip()
+        try:
+            a.network = proxy_host.start(name, a.proxy, a.port)
+            egress = proxy_host.egress(a.network)
+        except RuntimeError as e:
+            sys.exit(f"--proxy: {e}")
+        print(f"[*] proxy   : egress {egress.get('ip')} ({egress.get('city')}, {egress['country'].upper()}, "
+              f"{egress.get('org')}), time zone {egress.get('timezone')}")
+        a.proxy_timezone = egress.get("timezone")
+        if not a.country and egress["country"]:
+            a.country = egress["country"]
+    if getattr(a, "timezone", None):
+        a.proxy_timezone = a.timezone
     apply_network(a, p, name)
     if not p.get("bootloader"): p["bootloader"] = gen_bootloader(p)
     if not p.get("baseband"): p["baseband"] = gen_baseband(p)
@@ -1738,34 +1954,64 @@ def cmd_run(a):
             sys.exit(f"Profile storage preparation failed: {e}")
     else:
         os.makedirs(data, exist_ok=True)
+    a.host_gpu = False
+    if a.gpu in ("host", "auto"):
+        if not base_sdk:
+            if a.gpu == "host":
+                sys.exit(f"--gpu host needs a redro base image (the profile's GPU files are written at launch)")
+        elif a.block_rootfs:
+            if a.gpu == "host":
+                sys.exit("--gpu host is not supported with --block-rootfs yet")
+        elif gpu_host.available():
+            a.host_gpu = True
+        elif a.gpu == "host":
+            sys.exit(f"--gpu host: no supported host render node (DRM driver {gpu_host.host_drm_driver()!r})")
+    print(f"[*] gpu     : {'host (' + str(gpu_host.host_drm_driver()) + ', Mesa)' if a.host_gpu else 'guest (software)'}")
     w = int(p.get("width") or 720)
     h = int(p.get("height") or 1280)
     dpi = p.get("dpi") or 320
     renamed_display = a.disp_rename or labels.get(DISPLAY_PREFIX_LABEL) == "display"
     d = "display" if renamed_display else "redroid"
     args = [f"androidboot.{d}_width={w}", f"androidboot.{d}_height={h}",
-            f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode=guest",
+            f"androidboot.{d}_dpi={dpi}", f"androidboot.{d}_gpu_mode={'host' if a.host_gpu else 'guest'}",
+            "androidboot.use_memfd=true",
             "androidboot.verifiedbootstate=green", "androidboot.vbmeta.device_state=locked",
             "androidboot.flash.locked=1", "androidboot.veritymode=enforcing",
             f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal",
             f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
-    args.append(f"androidboot.{d}_fps={p.get('render_fps') or DEFAULT_RENDER_FPS}")
+    args.append(f"androidboot.{d}_fps={getattr(a, 'render_fps', None) or p.get('render_fps') or DEFAULT_RENDER_FPS}")
     # A base image's container gets its profile files before it first starts.
     cmd = ["docker", "create", "-it"] if base_sdk else ["docker", "run", "-itd"]
     cmd += ["--privileged", "--name", name]
+    # sched_getaffinity must agree with the phone's core count (see arch_spoof.gen_cpu_tree)
+    cores = arch_spoof.core_count(p, arch_spoof.load_socs(SOCS))
+    if not getattr(a, "no_arch_spoof", False) and cores < (os.cpu_count() or 0):
+        cmd += ["--cpuset-cpus", f"0-{cores - 1}"]
     if a.network: cmd += ["--network", a.network]
-    if a.block_rootfs:
-        cmd += ["--entrypoint", "/system/bin/redroid-rootfs-pivot",
-                "-v", f"{rootfs_volume}:/redroid-rootfs"]
-    elif base_sdk:
-        cmd += ["--entrypoint", entrypoint[0]]
-    cmd += ["-v", f"{data}:/data", "-p", f"{a.port}:5555", image]
-    if a.block_rootfs:
-        cmd += ["/redroid-rootfs"] + entrypoint + args
-    elif base_sdk:
-        cmd += entrypoint[1:] + args
+    # a joined network namespace (the --proxy sidecar) publishes the adb port itself
+    publish = [] if (a.network or "").startswith("container:") else ["-p", f"{a.port}:5555"]
+    shim = None if a.block_rootfs else selinux_shim()
+    if shim:
+        # SELinux-enforcing host (Fedora): run Android in container_runtime_t via
+        # ~/redroid-fedora's shim; it mounts /state/data as Android's /data.
+        print(f"[*] selinux : enforcing host, booting through {shim['shim']}")
+        cmd += ["--security-opt", "label=disable", "--security-opt", f"seccomp={shim['seccomp']}",
+                "-v", f"{shim['shim']}:/redroid-shim:ro", "--entrypoint", "/redroid-shim",
+                "-v", f"{data}:/state", *publish, image]
+        cmd += list(entrypoint or ["/init", "qemu=1", "androidboot.hardware=redroid"]) + args
     else:
-        cmd += args
+        if a.block_rootfs:
+            cmd += ["--entrypoint", "/system/bin/redroid-rootfs-pivot",
+                    "-v", f"{rootfs_volume}:/redroid-rootfs"]
+        elif base_sdk:
+            cmd += ["--entrypoint", entrypoint[0]]
+        cmd += ["-v", f"{data}:/data", *publish, image]
+        if a.block_rootfs:
+            cmd += ["/redroid-rootfs"] + entrypoint + args
+        elif base_sdk:
+            cmd += entrypoint[1:] + args
+        else:
+            cmd += args
     print("[*]", " ".join(cmd))
     r = subprocess.run(cmd, text=True, capture_output=True)
     if r.returncode:
@@ -1788,6 +2034,7 @@ def cmd_run(a):
 def add_layer_flags(s, image_flags=True):
     """Profile layers: baked in by `build`, applied at launch by `run` on a base image."""
     s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
+    s.add_argument("--no-tts", action="store_true", help="do not install the text-to-speech engine")
     s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
     s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
     s.add_argument("--abi-decouple", action="store_true", help="show arm64-only Build ABI arrays in apps while preserving the package-manager ABI")
@@ -1822,6 +2069,11 @@ def main():
     s.add_argument("--base", help="redroid image to start from (defaults to redroid for --sdk)")
     s.add_argument("--tag")
     s.set_defaults(fn=cmd_base)
+    s = sub.add_parser("optimize", help="rebuild a base image's precompiled framework so phones boot in ~3.5 s, not ~8 s")
+    s.add_argument("--image", default="redro-base:34")
+    s.add_argument("--base", help="the redroid image it was built from (default: redroid for its SDK)")
+    s.add_argument("--force", action="store_true", help="rebuild even if it is up to date")
+    s.set_defaults(fn=cmd_optimize)
     s = sub.add_parser("audit", help="boot-time regression gate: assert seed identity holds and no emulator tell leaks")
     s.add_argument("--from", dest="from", help="mobile_fingerprints.json pool")
     s.add_argument("profile", nargs="?", help="id / model / index, or --random")
@@ -1849,6 +2101,23 @@ def main():
         if n == "run":
             s.add_argument("--image"); s.add_argument("--name"); s.add_argument("--data")
             s.add_argument("--port", default="5799"); s.add_argument("--network")
+            s.add_argument("--render-fps", type=int, metavar="N",
+                           help="frames per second the compositor really renders, 1-240, instead of the "
+                                "profile's render_fps (30 in the catalog); apps still see the profile's refresh rate")
+            s.add_argument("--proxy", metavar="URL",
+                           help="send all of the instance's traffic through this http(s)://[user:pass@]host:port (or @file holding it) "
+                                "proxy (TCP via CONNECT, DNS via DoH through it, anything else blocked); "
+                                "--connectivity's country and the time zone follow its egress")
+            s.add_argument("--timezone", metavar="ZONE",
+                           help="the phone's time zone (e.g. America/Chicago) instead of the one looked up "
+                                "for the proxy's egress; geo-IP databases disagree, and a site compares the "
+                                "phone's zone with its own database's")
+            s.add_argument("--webcam", choices=("auto", "on", "off"), default="auto",
+                           help="with --camera-spoof and the host GPU: stream the host webcam into the "
+                                "profile's cameras while one is present (auto = skip if it cannot be built)")
+            s.add_argument("--gpu", choices=("auto", "host", "guest"), default="auto",
+                           help="render on the host GPU (Mesa) while reporting the profile's GPU, "
+                                "or in software; auto = host when a supported render node exists")
             s.add_argument("--block-rootfs", action="store_true", help="use the ext4 root prepared for an image built with --block-rootfs")
             s.add_argument("--disp-rename", action="store_true",
                            help="pass androidboot.display_* for older renamed images without a build label")
