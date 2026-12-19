@@ -42,6 +42,8 @@ class ProfileCatalogTest(unittest.TestCase):
         for target, name, value in ((redro.gpu_host, "available", lambda: False),
                                     (redro.fp_profile, "build", lambda _directory: {}),
                                     (redro.fp_profile, "preload", lambda text: text),
+                                    (redro.attest_cert, "available", lambda: True),
+                                    (redro.attest_cert, "stage", lambda *_a, **_k: []),
                                     (redro.tts_profile, "fetch", lambda: b""),
                                     (redro.tts_profile, "files", lambda _apk: {})):
             fake = patch.object(target, name, side_effect=value)

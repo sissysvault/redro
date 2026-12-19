@@ -33,6 +33,7 @@ import uname_spoof
 import touch_profile
 import tts_profile
 import fp_profile
+import attest_cert
 import gms_checkin
 import gles_profile
 import gpu_host
@@ -1266,9 +1267,16 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             for arch, source in (
                 ("libc64.so", "system/apex/com.android.runtime/lib64/bionic/libc.so"),
                 ("libc32.so", "system/apex/com.android.runtime/lib/bionic/libc.so"),
+                # The arm64 guest libc the translator runs: its uname() is a direct
+                # syscall (not proxied to the host), so apps read the host kernel
+                # unless this copy is patched too. Optional: only present when the
+                # image ships a translator.
+                ("libc_arm64.so", "system/lib64/arm64/libc.so"),
             ):
                 libc, file_mode = cp_bytes(cid, source)
                 if libc is None:
+                    if arch == "libc_arm64.so":
+                        continue      # no arm64 translator in this base; nothing to patch
                     sys.exit(f"uname spoofing requires {source} in the base image")
                 try:
                     # every profile of a base image shares its Android release
@@ -1306,7 +1314,8 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
         copied.append(touch_profile.RC)
         print(f"    + /{touch_profile.BINARY} (touchscreen input device {touch_profile.device_name(p)})")
     if profile and not a.no_arch_spoof:
-        # ARM-style NaNs: a library preloaded into zygote (see fp_nan.c).
+        # A library preloaded into zygote: ARM-style NaNs (fp_nan.c) and the profile's
+        # CPU ABI properties for native readers in app processes (prop_view.c).
         try:
             with tempfile.TemporaryDirectory(prefix="redro-fp-") as tmp:
                 for path, built in fp_profile.build(tmp).items():
@@ -1323,9 +1332,23 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 zygotes += 1
             if not zygotes:
                 raise RuntimeError("the base has no init.zygote*.rc")
-            print(f"    + /{fp_profile.PATHS['x86_64']} (floating-point NaNs as on ARM, preloaded into zygote)")
+            print(f"    + /{fp_profile.PATHS['x86_64']} (preloaded into zygote: floating-point NaNs as on ARM, "
+                  "native property reads in apps follow the profile's ABI)")
         except Exception as e:
             sys.exit(f"ARM NaN layer failed: {e}")
+    if profile and not getattr(a, "no_attest_fix", False):
+        # The software key-attestation chain: re-issue the expired EC intermediate
+        # (and its root) so attestation no longer fails CertificateExpiredException.
+        if not attest_cert.available():
+            sys.exit("attestation fix needs the 'cryptography' module; install it or pass --no-attest-fix")
+        try:
+            seed = a.__dict__.get("seed") or f"{p.get('id', '')}:{a.__dict__.get('name') or ''}"
+            for path in attest_cert.stage(lambda c, f: cp_bytes(c, f),
+                                          lambda f, d, m: _stage_file(ctx, f, d, m), cid, seed):
+                copied.append(path)
+                print(f"    + /{path} (software attestation EC chain re-issued, not expired)")
+        except Exception as e:
+            sys.exit(f"attestation chain fix failed: {e}")
     if profile and not getattr(a, "no_tts", False):
         try:
             for path, (data, file_mode) in tts_profile.files(tts_profile.fetch()).items():
@@ -2035,6 +2058,7 @@ def add_layer_flags(s, image_flags=True):
     """Profile layers: baked in by `build`, applied at launch by `run` on a base image."""
     s.add_argument("--no-arch-spoof", action="store_true", help="skip fake /proc/cpuinfo layer")
     s.add_argument("--no-tts", action="store_true", help="do not install the text-to-speech engine")
+    s.add_argument("--no-attest-fix", action="store_true", help="skip re-issuing the expired software key-attestation EC chain")
     s.add_argument("--hal-rename", action="store_true", help="rename gralloc/hwcomposer HAL + ro.hardware to the device board")
     s.add_argument("--abi-spoof", action="store_true", help="report arm64 ABI props (keeps x86 execution via native bridge)")
     s.add_argument("--abi-decouple", action="store_true", help="show arm64-only Build ABI arrays in apps while preserving the package-manager ABI")

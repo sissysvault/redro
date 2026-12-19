@@ -1,4 +1,5 @@
-"""ARM-style NaNs for app processes (see fp_nan.c)."""
+"""The library preloaded into zygote: ARM-style NaNs (fp_nan.c) and the system
+properties an app reads natively (prop_view.c)."""
 
 import os
 import re
@@ -6,7 +7,8 @@ import subprocess
 
 import camera_host
 
-SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fp_nan.c")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCES = [os.path.join(_HERE, name) for name in ("fp_nan.c", "prop_view.c")]
 LIBRARY = "libfpstate.so"
 PATHS = {"x86_64": f"system/lib64/{LIBRARY}", "i686": f"system/lib/{LIBRARY}"}
 _SERVICE = re.compile(r"(?m)^(service zygote\w* .*\n)")
@@ -21,7 +23,7 @@ def build(directory):
         result = subprocess.run(
             [compiler, f"--target={arch}-linux-android34", "-O2", "-Wall", "-shared", "-fPIC",
              "-fvisibility=hidden", "-Wl,-z,max-page-size=16384", "-Wl,-soname," + LIBRARY,
-             SOURCE, "-o", output, "-ldl"], capture_output=True, text=True)
+             *SOURCES, "-o", output, "-ldl"], capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError(f"{LIBRARY} ({arch}) did not build:\n{result.stderr.strip()[-1500:]}")
         built[staged] = output

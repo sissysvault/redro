@@ -41,8 +41,8 @@ def _parse_elf(data):
 
     header = eh.unpack_from(data)
     machine = header[2]
-    if (elf_class, machine) not in ((2, 62), (1, 3)):
-        raise ValueError(f"expected x86 Android libc, got ELF class={elf_class}, machine={machine}")
+    if (elf_class, machine) not in ((2, 62), (1, 3), (2, 183)):
+        raise ValueError(f"expected x86 or arm64 Android libc, got ELF class={elf_class}, machine={machine}")
 
     if elf_class == 2:
         phoff, shoff = header[5], header[6]
@@ -88,7 +88,7 @@ def _parse_elf(data):
             if name in ("uname", "__set_errno_internal") and name not in symbols:
                 symbols[name] = (value, sym_size)
 
-    return elf_class, eh, ph, phoff, phnum, programs, sections, symbols
+    return elf_class, machine, eh, ph, phoff, phnum, programs, sections, symbols
 
 
 def _rel32(code, instruction_start, displacement_offset, target):
@@ -105,6 +105,39 @@ def _kernel_strings(release, version):
     if any(len(field) > 65 for field in fields):
         raise ValueError("kernel release/version is longer than a utsname field")
     return fields
+
+
+EM_AARCH64 = 183
+
+# Assembled AArch64 uname() reimplementation (see the .S in the commit message):
+# save buf, raw uname(2), on -errno tail-call __set_errno_internal; else getuid(2),
+# and for uid >= 10000 overwrite machine="aarch64" and copy the release/version
+# strings (appended after the code) into the utsname fields. 132 bytes; three
+# slots are fixed up below: the two movz w13,#len length loads (0x44, 0x5c) and the
+# b to __set_errno_internal (0x7c). The adr to the strings is already self-relative.
+_AARCH64_TEMPLATE = bytes.fromhex(
+    "e90300aa081480d2010000d46003f8b7c81580d2010000d401e284d21f0001eb830200542a2c8cd2"
+    "4a6eacf20acdc6f28a06e0f22f110491ea0100f94b0200102c0902910d0080526e1540388e150038"
+    "ad050071a1ffff542c0d03910d0080526e1540388e150038ad050071a1ffff54000080d2c0035fd6"
+    "e00300cb010000141f2003d5")
+_A64_LEN_OFFSETS = (0x44, 0x5c)   # movz w13, #0  ->  movz w13, #len
+_A64_ERRNO_BRANCH = 0x7c          # b Lset_errno  ->  b __set_errno_internal
+
+
+def _aarch64_trampoline(address, errno_address, kernel):
+    """AArch64 trampoline; kernel (release, version) is required for this arch."""
+    if not kernel:
+        raise ValueError("arm64 uname spoof needs the kernel release and version")
+    release, version = kernel
+    code = bytearray(_AARCH64_TEMPLATE)
+    for offset, field in zip(_A64_LEN_OFFSETS, (release, version)):
+        struct.pack_into("<I", code, offset, 0x5280000D | (len(field) << 5))
+    delta = (errno_address - (address + _A64_ERRNO_BRANCH)) >> 2
+    if not -(1 << 25) <= delta < (1 << 25):
+        raise ValueError("arm64 __set_errno_internal is outside branch range")
+    struct.pack_into("<I", code, _A64_ERRNO_BRANCH, 0x14000000 | (delta & 0x03FFFFFF))
+    code.extend(release + version)   # at offset 132, where the self-relative adr points
+    return code
 
 
 def _x86_64_trampoline(address, errno_address, kernel=None):
@@ -206,12 +239,13 @@ def patch_libc_bytes(data, release=None, version=None):
     With release and version, app UIDs also read those in place of the host
     kernel's (which names the host distribution and its x86_64 build)."""
     kernel = _kernel_strings(release, version) if release and version else None
-    elf_class, _eh, ph_struct, _phoff, _phnum, programs, _sections, symbols = _parse_elf(data)
+    elf_class, machine, _eh, ph_struct, _phoff, _phnum, programs, _sections, symbols = _parse_elf(data)
     if "uname" not in symbols or "__set_errno_internal" not in symbols:
         raise ValueError("libc is missing uname or __set_errno_internal")
     uname_address, uname_size = symbols["uname"]
     errno_address, _ = symbols["__set_errno_internal"]
-    if uname_size < 5:
+    stub_len = 4 if machine == EM_AARCH64 else 5
+    if uname_size < stub_len:
         raise ValueError("libc uname symbol is too short for a trampoline")
 
     load_ends = []
@@ -236,17 +270,28 @@ def patch_libc_bytes(data, release=None, version=None):
 
     file_offset = _align(len(data), PAGE_SIZE)
     code_address = _align(max(load_ends), PAGE_SIZE)
-    build = _x86_64_trampoline if elf_class == 2 else _x86_trampoline
+    if machine == EM_AARCH64:
+        build = _aarch64_trampoline
+    elif elf_class == 2:
+        build = _x86_64_trampoline
+    else:
+        build = _x86_trampoline
     trampoline = build(code_address, errno_address, kernel)
-    if code_address <= uname_address or code_address - uname_address >= (1 << 31):
+    jump_limit = (1 << 27) if machine == EM_AARCH64 else (1 << 31)   # arm64 b: +-128 MiB
+    if code_address <= uname_address or code_address - uname_address >= jump_limit:
         raise ValueError("libc trampoline is outside the uname jump range")
 
     patched = bytearray(data)
     patched.extend(b"\0" * (file_offset - len(patched)))
     patched.extend(trampoline)
 
-    rel = code_address - (uname_address + 5)
-    stub = b"\xe9" + struct.pack("<i", rel) + b"\x90" * (uname_size - 5)
+    if machine == EM_AARCH64:
+        # b code_address, then NOP-fill to the symbol's length (4-byte instructions).
+        branch = 0x14000000 | (((code_address - uname_address) >> 2) & 0x03FFFFFF)
+        stub = struct.pack("<I", branch) + b"\x1f\x20\x03\xd5" * ((uname_size - 4) // 4)
+    else:
+        rel = code_address - (uname_address + 5)
+        stub = b"\xe9" + struct.pack("<i", rel) + b"\x90" * (uname_size - 5)
     if elf_class == 2:
         file_uname_offset = None
         for _off, program in programs:

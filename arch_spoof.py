@@ -340,6 +340,8 @@ $MB mount --make-rshared / 2>/dev/null
     $MB mount -o bind /system/etc/archspoof/libc64.so /apex/com.android.runtime/lib64/bionic/libc.so
 [ -f /system/etc/archspoof/libc32.so ] && \\
     $MB mount -o bind /system/etc/archspoof/libc32.so /apex/com.android.runtime/lib/bionic/libc.so
+[ -f /system/etc/archspoof/libc_arm64.so ] && \\
+    $MB mount -o bind /system/etc/archspoof/libc_arm64.so /system/lib64/arm64/libc.so
 """
         assets.update({
             "system/bin/archspoof.sh": (script, 0o755),
