@@ -77,15 +77,25 @@ def start(name, url, port):
 
 
 def egress(network):
-    """{'ip', 'country' (lowercase ISO), 'timezone', 'city', 'org'} as seen through `network`."""
+    """{'ip', 'country' (lowercase ISO), 'timezone', 'city', 'org'} as seen through `network`.
+
+    Uses GeoJS (get.geojs.io): ipinfo.io's free tier was returning an IANA zone that
+    disagreed with the egress IP (e.g. UTC for an India egress), which browserscan flagged
+    as a time-zone mismatch. The no-IP geo endpoint geolocates the caller, i.e. the proxy's
+    egress, so the lookup still routes through `network`."""
     r = subprocess.run(["docker", "run", "--rm", "--network", network, "alpine:latest",
-                        "wget", "-qO-", "-T", "20", "https://ipinfo.io/json"],
+                        "wget", "-qO-", "-T", "20", "https://get.geojs.io/v1/ip/geo.json"],
                        capture_output=True, text=True, timeout=90)
     if r.returncode:
         raise RuntimeError(f"egress lookup through the proxy failed: {(r.stderr or r.stdout).strip()}")
-    info = json.loads(r.stdout)
-    info["country"] = (info.get("country") or "").lower()
-    return info
+    g = json.loads(r.stdout)
+    return {
+        "ip": g.get("ip"),
+        "country": (g.get("country_code") or "").lower(),
+        "timezone": g.get("timezone"),
+        "city": g.get("city"),
+        "org": g.get("organization_name") or g.get("organization"),
+    }
 
 
 def stage(ctx_stage, timezone):

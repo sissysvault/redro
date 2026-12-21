@@ -131,9 +131,12 @@ def kernel_release(release):
 
 
 def gen_version(profile):
-    # realistic Pixel/Android arm64 kernel version string for the claimed release
+    # Realistic Pixel/Android arm64 kernel version string for the claimed release.
+    # The builder token deliberately omits the "user@host" '@': Duck's Kernel Check
+    # flags any "@word" in the identity (maintainer-style mention) as a hard signal,
+    # and it reads /proc/version in-process, so a literal kleaf@build-host trips it.
     return (f"Linux version {kernel_release(profile.get('release'))} "
-            f"(kleaf@build-host) (Android (10087095, +pgo, +bolt, +lto, +mlgo, "
+            f"(kleaf.build-host) (Android (10087095, +pgo, +bolt, +lto, +mlgo, "
             f"based on r487747c) clang version 17.0.4, LLD 17.0.4) {KERNEL_VERSION}\n")
 
 

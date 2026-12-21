@@ -34,6 +34,7 @@ import touch_profile
 import tts_profile
 import fp_profile
 import attest_cert
+import attest_rot
 import gms_checkin
 import gles_profile
 import gpu_host
@@ -539,6 +540,47 @@ def netmon_ua_files(p):
               '/system/bin/settings put global captive_portal_user_agent "$1"\n')
     rc = ("on property:sys.boot_completed=1\n"
           f'    exec_background - root shell -- /{NETMON_SCRIPT} "{captive_portal_ua(p)}"\n')
+    return script, rc
+
+ADB_HARDEN_SCRIPT = "system/bin/redro_adb_harden.sh"
+ADB_HARDEN_RC = "system/etc/init/zz_redro_adb_harden.rc"
+
+
+def adb_harden_files():
+    """Report USB debugging as off to apps while adb over TCP keeps working.
+    Apps read Settings.Global.adb_enabled over Binder (no property interposer reaches
+    it) and can browse adbd's `_adb._tcp` mDNS record. Once boot completes the script
+    clears the setting; the framework answers that by stopping adbd, so init starts it
+    again -- the setting only stops adbd on a change, and adbd on tcp:5555 does not
+    depend on it. adbd registers its mDNS record with mdnsd each time it starts, so
+    mdnsd is stopped shortly after every adbd start; the record goes with it and a
+    later mdnsd (started on demand for an app's NSD query) comes up without it.
+    Returns (script, rc)."""
+    script = ('#!/system/bin/sh\n'
+              '# $1 = "boot": clear the USB debugging setting (the framework rewrites it\n'
+              '# from persist.sys.usb.config on every boot, so hold it for a while).\n'
+              'if [ "$1" = boot ]; then\n'
+              '    n=0\n'
+              '    while [ $n -lt 15 ]; do\n'
+              '        [ "$(/system/bin/settings get global adb_enabled 2>/dev/null)" = 0 ] || \\\n'
+              '            /system/bin/settings put global adb_enabled 0\n'
+              '        n=$((n + 1)); /system/bin/sleep 2\n'
+              '    done\n'
+              '    exit 0\n'
+              'fi\n'
+              '# adbd just started: let it register with mdnsd (it waits up to 2 s for the\n'
+              '# daemon), then drop the daemon and adbd\'s `_adb._tcp` record with it.\n'
+              '/system/bin/sleep 4\n'
+              '/system/bin/setprop ctl.stop mdnsd\n')
+    rc = ("on property:sys.boot_completed=1\n"
+          f"    exec_background - root root -- /{ADB_HARDEN_SCRIPT} boot\n"
+          "\n"
+          "# The framework stops adbd when the setting goes off; adb over TCP stays up.\n"
+          "on property:init.svc.adbd=stopped && property:sys.boot_completed=1\n"
+          "    start adbd\n"
+          "\n"
+          "on property:init.svc.adbd=running && property:sys.boot_completed=1\n"
+          f"    exec_background - root root -- /{ADB_HARDEN_SCRIPT} mdns\n")
     return script, rc
 
 GPU_BY_CHIP = {
@@ -1349,6 +1391,19 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                 print(f"    + /{path} (software attestation EC chain re-issued, not expired)")
         except Exception as e:
             sys.exit(f"attestation chain fix failed: {e}")
+    if profile and not getattr(a, "no_attest_fix", False):
+        # The software keymaster mints every attestation leaf's RootOfTrust as
+        # unlocked/unverified/zero; rewrite it to Verified/locked/non-zero so the
+        # attested boot state matches the (locked) boot properties. TEE stays a
+        # software security level -- this does not touch it.
+        try:
+            seed = a.__dict__.get("seed") or f"{p.get('id', '')}:{a.__dict__.get('name') or ''}"
+            for path in attest_rot.stage(lambda c, f: cp_bytes(c, f),
+                                         lambda f, d, m: _stage_file(ctx, f, d, m), cid, seed):
+                copied.append(path)
+                print(f"    + /{path} (attestation RootOfTrust: Verified, locked, non-zero)")
+        except Exception as e:
+            sys.exit(f"attestation root-of-trust fix failed: {e}")
     if profile and not getattr(a, "no_tts", False):
         try:
             for path, (data, file_mode) in tts_profile.files(tts_profile.fetch()).items():
@@ -1403,6 +1458,12 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
                            "on post-fs-data\n    chmod 0750 /system/xbin\n", 0o644)
             copied.append(HIDE_ROOT_RC)
             print(f"    + /{HIDE_ROOT_RC} (/system/xbin {xbin:o} -> 750)")
+        # USB debugging reads as off to apps (setting + mDNS record); adb over TCP stays up.
+        h_script, h_rc = adb_harden_files()
+        write_ctx_file(ctx, ADB_HARDEN_SCRIPT, h_script, 0o700)
+        write_ctx_file(ctx, ADB_HARDEN_RC, h_rc, 0o600)
+        copied += [ADB_HARDEN_SCRIPT, ADB_HARDEN_RC]
+        print(f"    + /{ADB_HARDEN_RC} (adb_enabled -> 0, no _adb._tcp mDNS record; adbd tcp kept up)")
         bridge_present = native_bridge and any(
             path_exists(cid, f"system/{lib}/{native_bridge}") for lib in ("lib64", "lib"))
         if native_bridge:
@@ -2003,6 +2064,11 @@ def cmd_run(a):
             f"androidboot.serialno={p['serialno']}", "androidboot.mode=normal",
             f"androidboot.bootloader={p['bootloader']}", f"androidboot.baseband={p['baseband']}"]
     args.append(f"androidboot.{d}_fps={getattr(a, 'render_fps', None) or p.get('render_fps') or DEFAULT_RENDER_FPS}")
+    if base_sdk and not getattr(a, "no_attest_fix", False):
+        # Match the attested verifiedBootHash the keymaster RootOfTrust patch writes,
+        # so a locked/Verified root of trust is self-consistent with the runtime digest.
+        rot_seed = a.__dict__.get("seed") or f"{p.get('id', '')}:{a.__dict__.get('name') or ''}"
+        args.append(f"androidboot.vbmeta.digest={attest_rot.vbmeta_digest(rot_seed)}")
     # A base image's container gets its profile files before it first starts.
     cmd = ["docker", "create", "-it"] if base_sdk else ["docker", "run", "-itd"]
     cmd += ["--privileged", "--name", name]

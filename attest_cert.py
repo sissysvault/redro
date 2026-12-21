@@ -15,11 +15,13 @@ Google does not publish the EC root's private key, so the expired Intermediate
 cannot be re-issued under the same root. This module instead re-mints the EC
 chain in place:
 
-  * a fresh self-signed EC root with the exact AOSP root DN (so a verifier that
-    classifies the root by name still reads "AOSP"), and
-  * the attestation-key cert re-issued under it, keeping the subject DN, the
-    subject public key (so the key the keymaster still holds matches it), the
-    subject-key-id and the CA/keyUsage extensions, only with fresh validity.
+  * a fresh self-signed EC root under a neutral factory DN (so a verifier that
+    classifies the root by name reads FACTORY, not AOSP -- see _factory_names), and
+  * the attestation-key cert re-issued under it with a matching factory subject DN,
+    keeping the subject public key (so the key the keymaster still holds matches it),
+    the subject-key-id and the CA/keyUsage extensions, only with fresh validity. The
+    keymaster sets each minted leaf's issuer from this cert's subject at runtime, so
+    the leaf still chains to it.
 
 Both are patched over the originals inside the .so: the cert bytes in .rodata and
 the length in the keymaster_blob_t that points at them. The embedded private keys
@@ -108,6 +110,36 @@ def _ec_root_key(seed):
     return ec.generate_private_key(ec.SECP256R1())
 
 
+def _factory_names():
+    """Subject DNs for the re-issued EC chain.
+
+    Chosen so Duck's CertificateTrustAnalyzer classifies the root as FACTORY, not
+    AOSP (and not GOOGLE): the DNs contain none of its AOSP needles -- "Android
+    Keystore Software Attestation", "Software Attestation", "CN=Android, O=Android,
+    C=US" -- and claim no Google identity, and the self-signed key matches no known
+    Google root. FACTORY scores the Bootloader trust-root row INFO instead of the
+    WARNING an AOSP root earns (BootloaderSeverityRules.trustRootSeverity).
+
+    The pure-software keymaster sets each minted leaf's issuer to the subject of the
+    attestation (intermediate) cert it reads from this library at runtime, so the
+    leaf's issuer follows `intermediate` automatically and the issuer/subject chain
+    links stay matched (no issuerMismatch -> no DANGER). Both DNs are shorter than
+    the AOSP originals, so each re-issued cert still fits its byte slot."""
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    root = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "Keybox Root CA"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Device Integrity"),
+        x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
+    ])
+    intermediate = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "Keybox Attestation CA"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Device Integrity"),
+        x509.NameAttribute(NameOID.COUNTRY_NAME, "US"),
+    ])
+    return root, intermediate
+
+
 def _reissue(root_key, template, subject_pub, subject_name, issuer_name, is_root, slot):
     """A fresh cert (DER) that fits in `slot` bytes, signed by root_key.
 
@@ -157,10 +189,11 @@ def patch(data, seed=None):
     int_off, int_len, int_cert = ec_pair["int"]
     root_off, root_len, root_cert = ec_pair["root"]
     root_key = _ec_root_key(seed)
+    root_name, int_name = _factory_names()
     new_root = _reissue(root_key, root_cert, root_key.public_key(),
-                        root_cert.subject, root_cert.subject, True, root_len)
+                        root_name, root_name, True, root_len)
     new_int = _reissue(root_key, int_cert, int_cert.public_key(),
-                       int_cert.subject, root_cert.subject, False, int_len)
+                       int_name, root_name, False, int_len)
 
     out = bytearray(data)
     for offset, length, der in ((int_off, int_len, new_int), (root_off, root_len, new_root)):

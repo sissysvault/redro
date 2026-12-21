@@ -15,7 +15,7 @@ const LAYERS: &[&str] = &[
     "--health", "--gnss", "--nfc", "--vibrator", "--audio", "--widevine", "--fingerprint",
     "--camera-spoof",
 ];
-const BASE_IMAGE: &str = "redro-base:34";
+const BASE_IMAGE: &str = "redro-base:35";
 const POOL: &str = "mobile_fingerprints_a14.json";
 
 pub type Windows = Arc<Mutex<HashMap<String, u32>>>;

@@ -79,8 +79,11 @@ class AttestCert(unittest.TestCase):
 
         certs = {c.subject.rfc4514_string(): (o, c)
                  for o, _l, c in attest_cert._find_certs(out)}
-        new_int = next(c for cn, (o, c) in certs.items() if attest_cert._INT_CN in cn)
-        new_root = next(c for cn, (o, c) in certs.items() if attest_cert._ROOT_CN in cn)
+        # patch() re-issues the chain under the neutral FACTORY subject DNs (so Duck
+        # classifies the root FACTORY, not AOSP), not the AOSP input names.
+        exp_root_name, exp_int_name = attest_cert._factory_names()
+        new_int = next(c for cn, (o, c) in certs.items() if c.subject == exp_int_name)
+        new_root = next(c for cn, (o, c) in certs.items() if c.subject == exp_root_name)
 
         # no longer expired
         self.assertGreater(new_int.not_valid_after_utc.year, 2045)
@@ -101,10 +104,12 @@ class AttestCert(unittest.TestCase):
         inter, root, _ = _expired_chain()
         lib, _i, _r = _fake_lib(inter, root)
 
+        exp_root_name, _ = attest_cert._factory_names()
+
         def root_pub(seed):
             out = attest_cert.patch(bytes(lib), seed=seed)
             for _o, _l, c in attest_cert._find_certs(out):
-                if attest_cert._ROOT_CN in c.subject.rfc4514_string():
+                if c.subject == exp_root_name:
                     return c.public_key().public_numbers()
 
         self.assertEqual(root_pub("same"), root_pub("same"))
