@@ -36,6 +36,7 @@ import fp_profile
 import attest_cert
 import attest_rot
 import gms_checkin
+import gapps
 import gles_profile
 import gpu_host
 import camera_host
@@ -1420,17 +1421,37 @@ def _stage(a, p, propmap, base, ctx, mode, machinery, profile, cid):
             write_ctx_file(ctx, path, content, file_mode)
             copied.append(path)
         print(f"    + battery simulator for {service} ({health_profile.battery_capacity_mah(p)} mAh)")
+    gapps_staged = False
+    if machinery and not getattr(a, "no_gapps", False):
+        archive = gapps.find_zip(getattr(a, "gapps_zip", None))
+        if archive:
+            try:
+                payload = gapps.stage(archive)
+            except Exception as e:
+                sys.exit(f"GApps staging failed: {e}")
+            for path, (data, file_mode) in payload.items():
+                _stage_file(ctx, path, data, file_mode)
+                copied.append(path)
+            gapps_staged = True
+            print(f"    + MindTheGapps from {os.path.basename(archive)} (Phonesky, GmsCore, GSF; RedroGmsAdId stub disabled)")
+        elif getattr(a, "gapps_zip", None):
+            sys.exit(f"GApps zip not found: {a.gapps_zip}")
+        else:
+            print("[i] no MindTheGapps zip in ~/.cache/redroid/gapps or REDRO_GAPPS_ZIP; keeping the non-GMS Advertising ID stub")
     if machinery:
         # Non-GMS Advertising ID provider: a stub com.google.android.gms system
         # app answering AdvertisingIdClient with a serial-derived (so seed-derived)
-        # GAID. Stock bases have no GMS, so apps otherwise get nothing.
-        stub = os.path.join(HERE, "benchmarks", "gms_stub", "gms-stub.apk")
-        if os.path.isfile(stub):
-            dest = "system/app/RedroGmsAdId/RedroGmsAdId.apk"
-            with open(stub, "rb") as f:
-                _stage_file(ctx, dest, f.read(), 0o644)
-            copied.append(dest)
-            print("    + /system/app/RedroGmsAdId (non-GMS Advertising ID provider)")
+        # GAID. Stock bases have no GMS, so apps otherwise get nothing.  When
+        # MindTheGapps is baked in, the real Google-signed GmsCore services the
+        # advertising ID and this stub must not shadow it.
+        if not gapps_staged:
+            stub = os.path.join(HERE, "benchmarks", "gms_stub", "gms-stub.apk")
+            if os.path.isfile(stub):
+                dest = "system/app/RedroGmsAdId/RedroGmsAdId.apk"
+                with open(stub, "rb") as f:
+                    _stage_file(ctx, dest, f.read(), 0o644)
+                copied.append(dest)
+                print("    + /system/app/RedroGmsAdId (non-GMS Advertising ID provider)")
         # gl-spoof reports GL_VENDOR "ARM"/"Qualcomm"/"Imagination Technologies"; keep
         # Skia (HWUI, SurfaceFlinger) from treating ANGLE-on-SwiftShader as that driver
         # and enabling client-side dynamic buffers, which corrupts rendering.
@@ -2151,6 +2172,13 @@ def add_layer_flags(s, image_flags=True):
         s.add_argument("--disp-rename", action="store_true", help="rename ro.boot.redroid_* display props -> ro.boot.display_* (kills the getprop 'redroid' tell)")
         s.add_argument("--block-rootfs", action="store_true", help="build an ext4 root and pivot into it at launch (hides Docker overlay from /proc/mounts)")
 
+def add_gapps_flags(s):
+    s.add_argument("--gapps-zip", metavar="ZIP",
+                   help="MindTheGapps zip to bake into the image (default: $REDRO_GAPPS_ZIP or ~/.cache/redroid/gapps/*.zip)")
+    s.add_argument("--no-gapps", action="store_true",
+                   help="do not bake MindTheGapps; keep the non-GMS RedroGmsAdId stub")
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2158,6 +2186,7 @@ def main():
     s.add_argument("--sdk", default="34", help="Android SDK of the base (default 34)")
     s.add_argument("--base", help="redroid image to start from (defaults to redroid for --sdk)")
     s.add_argument("--tag")
+    add_gapps_flags(s)
     s.set_defaults(fn=cmd_base)
     s = sub.add_parser("optimize", help="rebuild a base image's precompiled framework so phones boot in ~3.5 s, not ~8 s")
     s.add_argument("--image", default="redro-base:34")
@@ -2184,6 +2213,7 @@ def main():
         if n == "build":
             s.add_argument("--base", help="base Docker image (defaults to redroid for the profile's SDK)")
             s.add_argument("--tag"); s.add_argument("--force", action="store_true")
+            add_gapps_flags(s)
             s.add_argument("--seed", help="derive per-instance identifiers (serial, Widevine id, ANDROID_ID) from this seed")
             s.add_argument("--identity", help="JSON file pinning exact per-instance IDs (serialno, android_id, "
                            "ssaid_userkey, gaid, mac_wlan0, mac_eth0, widevine_device_id); omitted fields use --seed")
